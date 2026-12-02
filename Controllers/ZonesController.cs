@@ -46,6 +46,39 @@ public class ZonesController : ControllerBase
         await _context.SaveChangesAsync();
         return CreatedAtAction(nameof(GetZone), new { id = zone.Id }, zone);
     }
+    // GET: api/Zones/ZN-002/customers
+[HttpGet("{zoneId}/customers")]
+public async Task<IActionResult> GetZoneCustomers(string zoneId)
+{
+    // Check whether the requested zone exists
+    var zoneExists = await _context.Zones
+        .AnyAsync(z => z.Id == zoneId);
+
+    if (!zoneExists)
+    {
+        return NotFound($"Zone with ID {zoneId} not found.");
+    }
+
+    // Get all customers belonging to this zone
+    var customers = await _context.Users
+        .Where(u => u.ZoneId == zoneId && u.Role == "end_user")
+        .Select(u => new
+        {
+            u.Id,
+            u.Name,
+            u.Email,
+            u.Phone,
+            u.Address,
+            u.Status,
+            u.ZoneId,
+            u.ZoneName,
+            u.JoinedOn,
+            u.MeterCount
+        })
+        .ToListAsync();
+
+    return Ok(customers);
+}
 
     [HttpPut("{id}")]
     public async Task<IActionResult> UpdateZone(string id, Zone zone)
