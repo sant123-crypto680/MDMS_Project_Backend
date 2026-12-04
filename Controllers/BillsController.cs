@@ -1,8 +1,11 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
 using MDMS_PRoject_Backend.Models.Common;
+using QuestPDF.Fluent;
+using QuestPDF.Helpers;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
@@ -103,6 +106,53 @@ public class BillsController : ControllerBase
             LastPaymentAmount      = lastPayment?.AmountPaid,
             LastPaymentDate        = lastPayment?.PaidOn
         });
+    }
+
+    // PHASE 2: GET /api/Bills/{id}/pdf - Generates a downloadable PDF invoice for a bill
+    [HttpGet("{id}/pdf")]
+    public async Task<IActionResult> DownloadBillPdf(string id)
+    {
+        var bill = await _context.Bills
+            .Include(b => b.User)
+            .Include(b => b.Meter)
+            .Include(b => b.Zone)
+            .FirstOrDefaultAsync(b => b.Id == id);
+
+        if (bill == null) return NotFound();
+
+        // Enforce ownership/zone scope so users cannot download another customer's bill PDF
+        if (User.IsInRole("end_user") && bill.UserId != User.FindFirstValue(ClaimTypes.NameIdentifier))
+            return Forbid();
+        if (User.IsInRole("zone_admin") && bill.ZoneId != User.FindFirstValue("ZoneId"))
+            return Forbid();
+
+        var pdfBytes = Document.Create(container =>
+        {
+            container.Page(page =>
+            {
+                page.Size(PageSizes.A4);
+                page.Margin(30);
+                page.Header().Text($"MDMS Electricity Bill - {bill.Id}").FontSize(18).Bold();
+                page.Content().PaddingVertical(15).Column(col =>
+                {
+                    col.Spacing(6);
+                    col.Item().Text($"Customer: {bill.User?.Name ?? bill.UserId}");
+                    col.Item().Text($"Zone: {bill.Zone?.Name ?? bill.ZoneId}");
+                    col.Item().Text($"Meter ID: {bill.MeterId}");
+                    col.Item().Text($"Billing Month: {bill.BillingMonth}");
+                    col.Item().Text($"Due Date: {bill.DueDate:yyyy-MM-dd}");
+                    col.Item().Text($"Units Consumed: {bill.TotalUnits} kWh");
+                    col.Item().Text($"Energy Charge: INR {bill.EnergyCharge}");
+                    col.Item().Text($"Fixed Charge: INR {bill.FixedCharge}");
+                    col.Item().Text($"Tax: INR {bill.TaxAmount}");
+                    col.Item().Text($"Total Amount: INR {bill.Amount}").Bold().FontSize(14);
+                    col.Item().Text($"Status: {bill.Status}");
+                });
+                page.Footer().AlignCenter().Text($"Generated on {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC");
+            });
+        }).GeneratePdf();
+
+        return File(pdfBytes, "application/pdf", $"{bill.Id}.pdf");
     }
 
     [HttpGet("{id}")]

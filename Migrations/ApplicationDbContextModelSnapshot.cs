@@ -434,6 +434,38 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.ToTable("Payments");
                 });
 
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.RefreshToken", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Token")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Token")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("RefreshTokens");
+                });
+
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.Tariff", b =>
                 {
                     b.Property<string>("Id")
@@ -513,6 +545,10 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Property<string>("NotificationPrefs")
                         .HasColumnType("text");
 
+                    b.Property<string>("PasswordHash")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("Phone")
                         .HasColumnType("text");
 
@@ -577,8 +613,14 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Property<string>("Description")
                         .HasColumnType("text");
 
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("double precision");
+
                     b.Property<string>("Location")
                         .HasColumnType("text");
+
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("double precision");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -774,6 +816,17 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.RefreshToken", b =>
+                {
+                    b.HasOne("MDMS_PRoject_Backend.Models.User", "User")
+                        .WithMany("RefreshTokens")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.TariffSlab", b =>
                 {
                     b.HasOne("MDMS_PRoject_Backend.Models.Tariff", "Tariff")
@@ -852,6 +905,8 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Navigation("Notifications");
 
                     b.Navigation("Payments");
+
+                    b.Navigation("RefreshTokens");
                 });
 
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.Zone", b =>

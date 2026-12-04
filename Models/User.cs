@@ -19,6 +19,10 @@ public class User
     public DateTime? DeactivatedOn { get; set; }
     public string? AvatarUrl { get; set; }
 
+    // Stores the hashed password (never plain text). [JsonIgnore] ensures it is never sent in API responses.
+    [JsonIgnore]
+    public string PasswordHash { get; set; } = string.Empty;
+
     // Navigation Properties
     public Zone? Zone { get; set; }
 
@@ -39,4 +43,8 @@ public class User
 
     [JsonIgnore]
     public ICollection<AuditLog> AuditLogs { get; set; } = new List<AuditLog>();
+
+    // All refresh tokens issued to this user across devices/sessions
+    [JsonIgnore]
+    public ICollection<RefreshToken> RefreshTokens { get; set; } = new List<RefreshToken>();
 }

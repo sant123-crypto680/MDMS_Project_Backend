@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MDMS_PRoject_Backend.Data;
@@ -20,6 +21,7 @@ public class DashboardController : ControllerBase
     // GET /api/Dashboard/end-user/{userId}
     // Returns full End-User dashboard data in a single roundtrip
     // ─────────────────────────────────────────────────────────────────────────
+    [Authorize(Roles = "end_user,zone_admin,enterprise")] // Any authenticated role can view end-user dashboard
     [HttpGet("end-user/{userId}")]
     public async Task<ActionResult<EndUserDashboardDto>> GetEndUserDashboard(string userId)
     {
@@ -151,6 +153,7 @@ public class DashboardController : ControllerBase
     // GET /api/Dashboard/zone/{zoneId}
     // Returns full Zone Admin dashboard data in a single roundtrip
     // ─────────────────────────────────────────────────────────────────────────
+    [Authorize(Roles = "zone_admin,enterprise")] // End users cannot access zone-level dashboard
     [HttpGet("zone/{zoneId}")]
     public async Task<ActionResult<ZoneAdminDashboardDto>> GetZoneAdminDashboard(string zoneId)
     {
@@ -288,6 +291,7 @@ public class DashboardController : ControllerBase
     // GET /api/Dashboard/enterprise
     // Returns full Enterprise dashboard data in a single roundtrip
     // ─────────────────────────────────────────────────────────────────────────
+    [Authorize(Roles = "enterprise")] // Only Enterprise Admin can access enterprise dashboard
     [HttpGet("enterprise")]
     public async Task<ActionResult<EnterpriseDashboardDto>> GetEnterpriseDashboard()
     {
@@ -379,5 +383,52 @@ public class DashboardController : ControllerBase
             ZoneWisePerformance          = zoneWisePerformance,
             RecentCriticalAlerts         = recentCriticalAlerts
         });
+    }
+
+    // PHASE 2: GET /api/Dashboard/enterprise-map
+    // Returns zone coordinates (Latitude/Longitude) + live summary stats for the Enterprise Map & Google Maps links
+    [Authorize(Roles = "zone_admin,enterprise")]
+    [HttpGet("enterprise-map")]
+    public async Task<IActionResult> GetEnterpriseMap()
+    {
+        var query = _context.Zones.AsQueryable();
+
+        // Zone Admin only sees their own assigned zone on the map
+        if (User.IsInRole("zone_admin"))
+        {
+            var myZoneId = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier) != null
+                ? User.FindFirst("ZoneId")?.Value
+                : null;
+            query = query.Where(z => z.Id == myZoneId);
+        }
+
+        var zones = await query.ToListAsync();
+        var result = new List<object>();
+
+        foreach (var z in zones)
+        {
+            var customersCount = await _context.Users.CountAsync(u => u.ZoneId == z.Id && u.Role == "end_user");
+            var monthlyConsumption = await _context.Bills.Where(b => b.ZoneId == z.Id).SumAsync(b => b.TotalUnits);
+            var criticalAlerts = await _context.Alerts.CountAsync(a => a.ZoneId == z.Id && a.Severity == "Critical");
+
+            result.Add(new
+            {
+                z.Id,
+                z.Name,
+                z.Location,
+                z.Status,
+                z.Latitude,
+                z.Longitude,
+                GoogleMapsUrl = (z.Latitude.HasValue && z.Longitude.HasValue)
+                    ? $"https://www.google.com/maps?q={z.Latitude},{z.Longitude}"
+                    : null,
+                TotalMeters = z.TotalMeters,
+                CustomersCount = customersCount,
+                MonthlyConsumptionKwh = Math.Round(monthlyConsumption, 2),
+                CriticalAlertsCount = criticalAlerts
+            });
+        }
+
+        return Ok(result);
     }
 }

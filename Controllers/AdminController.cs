@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MDMS_PRoject_Backend.Data;
 
@@ -5,6 +6,7 @@ namespace MDMS_PRoject_Backend.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[Authorize(Roles = "enterprise")] // Only Enterprise Admin can seed/reset database
 public class AdminController : ControllerBase
 {
     private readonly ApplicationDbContext _context;

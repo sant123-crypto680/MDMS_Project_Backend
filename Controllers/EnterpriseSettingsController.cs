@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MDMS_PRoject_Backend.Data;
@@ -7,6 +8,7 @@ namespace MDMS_PRoject_Backend.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[Authorize(Roles = "enterprise")] // Only Enterprise Admin can view/edit enterprise settings
 public class EnterpriseSettingsController : ControllerBase
 {
     private readonly ApplicationDbContext _context;

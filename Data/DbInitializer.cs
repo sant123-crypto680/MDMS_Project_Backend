@@ -1,3 +1,5 @@
+using MDMS_PRoject_Backend.Models;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace MDMS_PRoject_Backend.Data;
@@ -12,6 +14,40 @@ public static class DbInitializer
         // Check if data already exists
         if (context.Zones.Any())
         {
+            // Backfill default password ("12345") for any existing users that don't have a PasswordHash yet
+            var usersWithoutPassword = context.Users.Where(u => string.IsNullOrEmpty(u.PasswordHash)).ToList();
+            if (usersWithoutPassword.Count > 0)
+            {
+                var hasher = new PasswordHasher<User>();
+                foreach (var u in usersWithoutPassword)
+                {
+                    u.PasswordHash = hasher.HashPassword(u, "12345");
+                }
+                context.SaveChanges();
+            }
+
+            // PHASE 2: Backfill Latitude & Longitude for existing zones if they are still null
+            var defaultCoords = new Dictionary<string, (double Lat, double Lng)>
+            {
+                ["ZN-001"] = (12.9141, 74.8560),
+                ["ZN-002"] = (13.3409, 74.7421),
+                ["ZN-003"] = (13.0085, 74.7937),
+                ["ZN-004"] = (13.0913, 74.7932)
+            };
+            var zonesMissingCoords = context.Zones.Where(z => z.Latitude == null || z.Longitude == null).ToList();
+            if (zonesMissingCoords.Count > 0)
+            {
+                foreach (var z in zonesMissingCoords)
+                {
+                    if (defaultCoords.TryGetValue(z.Id, out var c))
+                    {
+                        z.Latitude = c.Lat;
+                        z.Longitude = c.Lng;
+                    }
+                }
+                context.SaveChanges();
+            }
+
             return; // Already seeded
         }
 
@@ -41,6 +77,7 @@ public static class DbInitializer
         }
         context.SaveChanges();
 
+        context.RefreshTokens.ExecuteDelete(); // Delete refresh tokens before deleting users
         context.Users.ExecuteDelete();
         context.Zones.ExecuteDelete();
         context.ConsumptionSeries.ExecuteDelete();

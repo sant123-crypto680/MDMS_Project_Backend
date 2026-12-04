@@ -1,7 +1,12 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
+using MDMS_PRoject_Backend.Models.Common;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
@@ -10,13 +15,16 @@ namespace MDMS_PRoject_Backend.Controllers;
 public class UsersController : ControllerBase
 {
     private readonly ApplicationDbContext _context;
+    private readonly AuditService _audit;
 
-    public UsersController(ApplicationDbContext context)
+    public UsersController(ApplicationDbContext context, AuditService audit)
     {
         _context = context;
+        _audit = audit;
     }
 
     // GET /api/Users/demo-users — returns the 3 known demo accounts (fetched live from DB)
+    [AllowAnonymous] // Public so the login page can show demo quick-login buttons
     [HttpGet("demo-users")]
     public async Task<ActionResult<IEnumerable<User>>> GetDemoUsers()
     {
@@ -30,47 +38,95 @@ public class UsersController : ControllerBase
         return Ok(users);
     }
 
+    // PHASE 2: Server-side search, filter, sort, and pagination + zone scoping for zone_admin
+    [Authorize(Roles = "zone_admin,enterprise")] // Only admins can list all users
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<User>>> GetUsers(
+    public async Task<IActionResult> GetUsers(
         [FromQuery] string? role,
         [FromQuery] string? zoneId,
-        [FromQuery] string? status)
+        [FromQuery] string? status,
+        [FromQuery] string? search,
+        [FromQuery] string? sortBy = "name_asc",
+        [FromQuery] int? page = null,
+        [FromQuery] int pageSize = 10)
     {
         var query = _context.Users.Include(u => u.Zone).AsQueryable();
 
-        if (!string.IsNullOrEmpty(role))
+        // PHASE 2: Zone Admin can only view users in their own assigned zone
+        if (User.IsInRole("zone_admin"))
         {
-            query = query.Where(u => u.Role.ToLower() == role.ToLower());
+            var myZoneId = User.FindFirstValue("ZoneId");
+            query = query.Where(u => u.ZoneId == myZoneId);
         }
-        if (!string.IsNullOrEmpty(zoneId))
+        else if (!string.IsNullOrEmpty(zoneId))
         {
             query = query.Where(u => u.ZoneId == zoneId);
         }
-        if (!string.IsNullOrEmpty(status))
+
+        if (!string.IsNullOrEmpty(role))   query = query.Where(u => u.Role.ToLower() == role.ToLower());
+        if (!string.IsNullOrEmpty(status)) query = query.Where(u => u.Status.ToLower() == status.ToLower());
+        if (!string.IsNullOrEmpty(search))
         {
-            query = query.Where(u => u.Status.ToLower() == status.ToLower());
+            var s = search.ToLower();
+            query = query.Where(u => u.Name.ToLower().Contains(s) || u.Email.ToLower().Contains(s));
         }
 
-        return await query.ToListAsync();
+        query = sortBy switch
+        {
+            "name_desc"   => query.OrderByDescending(u => u.Name),
+            "joined_desc" => query.OrderByDescending(u => u.JoinedOn),
+            _             => query.OrderBy(u => u.Name)
+        };
+
+        if (page.HasValue)
+        {
+            int pg = Math.Max(1, page.Value);
+            int size = Math.Clamp(pageSize, 1, 100);
+            int total = await query.CountAsync();
+            var items = await query.Skip((pg - 1) * size).Take(size).ToListAsync();
+            return Ok(new PagedResult<User> { Page = pg, PageSize = size, TotalCount = total, Items = items });
+        }
+
+        return Ok(await query.ToListAsync());
     }
 
     [HttpGet("{id}")]
     public async Task<ActionResult<User>> GetUser(string id)
     {
+        // PHASE 2: End-user can only view their own profile; Zone Admin can only view users in their own zone
+        if (User.IsInRole("end_user") && User.FindFirstValue(ClaimTypes.NameIdentifier) != id)
+            return Forbid();
+
         var user = await _context.Users
             .Include(u => u.Zone)
             .Include(u => u.Meters)
             .FirstOrDefaultAsync(u => u.Id == id);
 
         if (user == null) return NotFound();
+        if (User.IsInRole("zone_admin") && user.ZoneId != User.FindFirstValue("ZoneId"))
+            return Forbid();
+
         return user;
     }
 
+    [Authorize(Roles = "zone_admin,enterprise")] // Only admins can create users
     [HttpPost]
     public async Task<ActionResult<User>> CreateUser(User user)
     {
+        // PHASE 2: Hash default password "12345" if no PasswordHash was set, and enforce zone scope for Zone Admin
+        if (User.IsInRole("zone_admin"))
+        {
+            user.ZoneId = User.FindFirstValue("ZoneId");
+            user.Role = "end_user"; // Zone Admin can only create customers
+        }
+        if (string.IsNullOrEmpty(user.PasswordHash))
+        {
+            user.PasswordHash = new PasswordHasher<User>().HashPassword(user, "12345");
+        }
+
         _context.Users.Add(user);
         await _context.SaveChangesAsync();
+        await _audit.LogAsync(User, "Created user", $"User {user.Id} ({user.Email})");
         return CreatedAtAction(nameof(GetUser), new { id = user.Id }, user);
     }
 
@@ -80,6 +136,8 @@ public class UsersController : ControllerBase
         if (id != user.Id) return BadRequest("ID mismatch");
 
         _context.Entry(user).State = EntityState.Modified;
+        // Do not overwrite PasswordHash when updating user profile (PasswordHash is [JsonIgnore])
+        _context.Entry(user).Property(u => u.PasswordHash).IsModified = false;
         try
         {
             await _context.SaveChangesAsync();
@@ -93,6 +151,48 @@ public class UsersController : ControllerBase
         return NoContent();
     }
 
+    // PHASE 2: PATCH /api/Users/{id}/status - Soft activate or deactivate a user
+    [Authorize(Roles = "zone_admin,enterprise")]
+    [HttpPatch("{id}/status")]
+    public async Task<IActionResult> UpdateUserStatus(string id, [FromBody] StatusUpdateRequest request)
+    {
+        var user = await _context.Users.FindAsync(id);
+        if (user == null) return NotFound();
+
+        if (User.IsInRole("zone_admin") && user.ZoneId != User.FindFirstValue("ZoneId"))
+            return Forbid();
+
+        user.Status = request.Status;
+        user.DeactivatedOn = request.Status == "Deactivated" ? DateTime.UtcNow : null;
+        await _context.SaveChangesAsync();
+        await _audit.LogAsync(User, $"{request.Status} user", $"User {user.Id}");
+        return Ok(new { user.Id, user.Status });
+    }
+
+    // PHASE 2: POST /api/Users/bulk-deactivate - Deactivate multiple users at once
+    [Authorize(Roles = "zone_admin,enterprise")]
+    [HttpPost("bulk-deactivate")]
+    public async Task<IActionResult> BulkDeactivateUsers([FromBody] BulkIdsRequest request)
+    {
+        var query = _context.Users.Where(u => request.Ids.Contains(u.Id));
+        if (User.IsInRole("zone_admin"))
+        {
+            var myZoneId = User.FindFirstValue("ZoneId");
+            query = query.Where(u => u.ZoneId == myZoneId);
+        }
+
+        var users = await query.ToListAsync();
+        foreach (var u in users)
+        {
+            u.Status = "Deactivated";
+            u.DeactivatedOn = DateTime.UtcNow;
+        }
+        await _context.SaveChangesAsync();
+        await _audit.LogAsync(User, "Bulk deactivated users", $"{users.Count} users");
+        return Ok(new { deactivatedCount = users.Count });
+    }
+
+    [Authorize(Roles = "enterprise")] // Only Enterprise Admin can delete users
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteUser(string id)
     {
