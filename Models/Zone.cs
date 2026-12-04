@@ -15,6 +15,11 @@ public class Zone
     public int TotalMeters { get; set; } = 0;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
+    // PHASE 2: Geographical coordinates so the Enterprise Map can place a marker for this zone
+    // and open Google Maps at the exact location when clicked on the frontend.
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
+
     // Navigation Properties
     public User? Admin { get; set; }
     

@@ -1,4 +1,5 @@
 using MDMS_PRoject_Backend.Models;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace MDMS_PRoject_Backend.Data;
@@ -18,10 +19,11 @@ public static class DataGenerator
         // ----------------------------------------------------
         var zones = new List<Zone>
         {
-            new() { Id = "ZN-001", Name = "Mangalore", Location = "Mangalore Urban", Pincode = "575001", Description = "Mangalore Coastal Urban Zone", Status = "Active", CreatedAt = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc) },
-            new() { Id = "ZN-002", Name = "Udupi", Location = "Udupi District", Pincode = "576101", Description = "Udupi Coastal District Zone", Status = "Active", CreatedAt = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc) },
-            new() { Id = "ZN-003", Name = "Surathkal", Location = "Surathkal Suburb", Pincode = "575014", Description = "Surathkal Industrial Suburb Zone", Status = "Active", CreatedAt = new DateTime(2025, 2, 1, 0, 0, 0, DateTimeKind.Utc) },
-            new() { Id = "ZN-004", Name = "Mulki", Location = "Mulki Semi-Urban", Pincode = "574154", Description = "Mulki Semi-Urban Division", Status = "Active", CreatedAt = new DateTime(2025, 3, 1, 0, 0, 0, DateTimeKind.Utc) }
+            // PHASE 2: Added real Latitude & Longitude for coastal Karnataka zones so the map works out of the box
+            new() { Id = "ZN-001", Name = "Mangalore", Location = "Mangalore Urban", Pincode = "575001", Description = "Mangalore Coastal Urban Zone", Status = "Active", Latitude = 12.9141, Longitude = 74.8560, CreatedAt = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc) },
+            new() { Id = "ZN-002", Name = "Udupi", Location = "Udupi District", Pincode = "576101", Description = "Udupi Coastal District Zone", Status = "Active", Latitude = 13.3409, Longitude = 74.7421, CreatedAt = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc) },
+            new() { Id = "ZN-003", Name = "Surathkal", Location = "Surathkal Suburb", Pincode = "575014", Description = "Surathkal Industrial Suburb Zone", Status = "Active", Latitude = 13.0085, Longitude = 74.7937, CreatedAt = new DateTime(2025, 2, 1, 0, 0, 0, DateTimeKind.Utc) },
+            new() { Id = "ZN-004", Name = "Mulki", Location = "Mulki Semi-Urban", Pincode = "574154", Description = "Mulki Semi-Urban Division", Status = "Active", Latitude = 13.0913, Longitude = 74.7932, CreatedAt = new DateTime(2025, 3, 1, 0, 0, 0, DateTimeKind.Utc) }
         };
         context.Zones.AddRange(zones);
         context.SaveChanges();
@@ -119,6 +121,14 @@ public static class DataGenerator
             }
         }
         context.Users.AddRange(users);
+
+        // Hash the default password "12345" for every seeded user (enterprise, zone_admin, and end_user)
+        var passwordHasher = new PasswordHasher<User>();
+        foreach (var u in users)
+        {
+            u.PasswordHash = passwordHasher.HashPassword(u, "12345");
+        }
+
         context.SaveChanges();
 
         // Assign Zone Admins to Zones

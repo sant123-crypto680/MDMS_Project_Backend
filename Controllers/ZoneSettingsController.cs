@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MDMS_PRoject_Backend.Data;
@@ -7,6 +8,7 @@ namespace MDMS_PRoject_Backend.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[Authorize(Roles = "zone_admin,enterprise")] // End users cannot view or modify zone settings
 public class ZoneSettingsController : ControllerBase
 {
     private readonly ApplicationDbContext _context;

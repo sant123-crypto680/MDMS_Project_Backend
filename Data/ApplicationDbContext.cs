@@ -26,6 +26,8 @@ public class ApplicationDbContext : DbContext
     public DbSet<ZoneSettings> ZoneSettings => Set<ZoneSettings>();
     public DbSet<EnterpriseSettings> EnterpriseSettings => Set<EnterpriseSettings>();
     public DbSet<UserStatusStats> UserStatusStats => Set<UserStatusStats>();
+    // Stores refresh tokens for JWT authentication
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -204,5 +206,16 @@ public class ApplicationDbContext : DbContext
         modelBuilder.Entity<ConsumptionSeries>().HasKey(c => c.Id);
         modelBuilder.Entity<EnterpriseSettings>().HasKey(e => e.Id);
         modelBuilder.Entity<UserStatusStats>().HasKey(u => u.Id);
+
+        // 13. RefreshToken relationship (Many refresh tokens belong to one User)
+        modelBuilder.Entity<RefreshToken>(entity =>
+        {
+            entity.HasKey(rt => rt.Id);
+            entity.HasIndex(rt => rt.Token).IsUnique(); // Fast lookup and uniqueness for refresh tokens
+            entity.HasOne(rt => rt.User)
+                  .WithMany(u => u.RefreshTokens)
+                  .HasForeignKey(rt => rt.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
     }
 }

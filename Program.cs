@@ -1,7 +1,17 @@
+using System.Security.Claims;
+using System.Text;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
 using MDMS_PRoject_Backend.Data;
+using MDMS_PRoject_Backend.Services;
+using QuestPDF.Infrastructure;
 using Scalar.AspNetCore;
+
+// PHASE 2: Set QuestPDF Community License so we can generate PDF bills and reports
+QuestPDF.Settings.License = LicenseType.Community;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -30,13 +40,73 @@ builder.Services.AddCors(options =>
     });
 });
 
+// Register TokenService for generating JWT access tokens and refresh tokens
+builder.Services.AddScoped<TokenService>();
+// PHASE 2: Register AuditService for automatic audit logging of admin actions
+builder.Services.AddScoped<AuditService>();
+
+// Configure JWT Bearer Authentication (runs on every request to validate Access Token)
+var jwtSection = builder.Configuration.GetSection("Jwt");
+var jwtKey = Encoding.UTF8.GetBytes(jwtSection["Key"]!);
+
+builder.Services.AddAuthentication(options =>
+{
+    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+})
+.AddJwtBearer(options =>
+{
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true,           // Ensure token was issued by our backend
+        ValidateAudience = true,         // Ensure token is meant for our frontend
+        ValidateLifetime = true,         // Reject expired access tokens (401 Unauthorized)
+        ValidateIssuerSigningKey = true, // Verify token signature using our secret key
+        ClockSkew = TimeSpan.Zero,       // No extra grace period after token expires
+        ValidIssuer = jwtSection["Issuer"],
+        ValidAudience = jwtSection["Audience"],
+        IssuerSigningKey = new SymmetricSecurityKey(jwtKey)
+    };
+
+    // PHASE 2: On every authenticated request, verify the user is not Deactivated in the database.
+    // Even if they still hold a valid JWT, a deactivated user is immediately blocked.
+    options.Events = new JwtBearerEvents
+    {
+        OnTokenValidated = async context =>
+        {
+            var userId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (string.IsNullOrEmpty(userId))
+            {
+                context.Fail("Missing user identifier.");
+                return;
+            }
+
+            var db = context.HttpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
+            var isActive = await db.Users.AnyAsync(u => u.Id == userId && u.Status != "Deactivated");
+            if (!isActive)
+            {
+                context.Fail("User account is deactivated.");
+            }
+        }
+    };
+});
+
+// Require authentication by default on all endpoints unless [AllowAnonymous] is specified
+builder.Services.AddAuthorization(options =>
+{
+    options.FallbackPolicy = new AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .Build();
+});
+
 // Configure OpenAPI (Native .NET 10 document generator)
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
-app.MapOpenApi();
+// Allow anonymous access to OpenAPI JSON so Swagger UI and Scalar UI can load /openapi/v1.json without a token
+app.MapOpenApi().AllowAnonymous();
 
 // 1. Classic Swagger UI (SmartBear Swagger)
 app.UseSwaggerUI(options =>
@@ -46,12 +116,16 @@ app.UseSwaggerUI(options =>
 });
 
 // 2. Also keep Scalar UI available at /scalar/v1 as an additional modern option
-app.MapScalarApiReference();
+app.MapScalarApiReference().AllowAnonymous();
 
 app.UseCors("AllowAll");
 
 app.UseHttpsRedirection();
 
+// 1st: Check and validate JWT Access Token on every incoming request
+app.UseAuthentication();
+
+// 2nd: Check [Authorize] and [Authorize(Roles = "...")] permissions
 app.UseAuthorization();
 
 app.MapControllers();
@@ -82,5 +156,7 @@ using (var scope = app.Services.CreateScope())
         logger.LogError(ex, "An error occurred while initializing or seeding the database.");
     }
 }
+
+app.MapGet("/", () => "Backend Application is Running");
 
 app.Run();

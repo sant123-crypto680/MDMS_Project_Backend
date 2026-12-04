@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MDMS_PRoject_Backend.Data;
@@ -84,6 +85,23 @@ public class NotificationsController : ControllerBase
         notification.IsRead = true;
         await _context.SaveChangesAsync();
         return NoContent();
+    }
+
+    // PHASE 2: POST /api/Notifications/read-all - Marks all unread notifications for the logged-in user as read
+    [HttpPost("read-all")]
+    public async Task<IActionResult> MarkAllAsRead()
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var unread = await _context.Notifications
+            .Where(n => n.UserId == userId && !n.IsRead)
+            .ToListAsync();
+
+        foreach (var n in unread)
+        {
+            n.IsRead = true;
+        }
+        await _context.SaveChangesAsync();
+        return Ok(new { markedRead = unread.Count });
     }
 
     [HttpDelete("{id}")]
