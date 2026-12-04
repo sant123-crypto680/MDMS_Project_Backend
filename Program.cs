@@ -54,6 +54,7 @@ builder.Services.AddScoped<IMeterService, MeterService>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<ISettingsService, SettingsService>();
 builder.Services.AddScoped<IUserStatsService, UserStatsService>();
+builder.Services.AddScoped<IAnalyticsService, AnalyticsService>();
 
 // PHASE 2: Standardized RFC 7807 ProblemDetails error handling
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();

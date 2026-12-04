@@ -1,6 +1,7 @@
 using MDMS_PRoject_Backend.Authorization;
 using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models.DTOs;
+using MDMS_PRoject_Backend.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -12,19 +13,21 @@ namespace MDMS_PRoject_Backend.Controllers;
 public class DashboardController : ControllerBase
 {
     private readonly ApplicationDbContext _context;
+    private readonly IAnalyticsService _analytics;
 
-    public DashboardController(ApplicationDbContext context)
+    public DashboardController(ApplicationDbContext context, IAnalyticsService analytics)
     {
         _context = context;
+        _analytics = analytics;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // GET /api/Dashboard/end-user/{userId}
-    // Returns full End-User dashboard data in a single roundtrip
+    // GET /api/Dashboard/end-user/{userId}?range=day|week|month|year
+    // Returns full End-User dashboard data in a single roundtrip (live reading charts)
     // ─────────────────────────────────────────────────────────────────────────
     [Authorize(Roles = "end_user,zone_admin,enterprise")] // Any authenticated role can view end-user dashboard within permitted scope
     [HttpGet("end-user/{userId}")]
-    public async Task<ActionResult<EndUserDashboardDto>> GetEndUserDashboard(string userId)
+    public async Task<ActionResult<EndUserDashboardDto>> GetEndUserDashboard(string userId, [FromQuery] string range = "month")
     {
         if (User.IsEndUser() && User.GetUserId() != userId)
             return Forbid();
@@ -92,20 +95,8 @@ public class DashboardController : ControllerBase
             PaidOn    = lastPayment.PaidOn
         };
 
-        // ── Consumption Graph ─────────────────────────────────────────────────
-        var consumptionSeries = await _context.ConsumptionSeries
-            .FirstOrDefaultAsync(cs => cs.Scope == "user" && cs.ScopeId == userId && cs.Range == "month");
-
-        ConsumptionGraphDto? consumptionGraphDto = consumptionSeries == null ? null : new ConsumptionGraphDto
-        {
-            Total   = consumptionSeries.TotalConsumption,
-            Average = consumptionSeries.AverageConsumption,
-            Max     = consumptionSeries.MaxUsage,
-            Min     = consumptionSeries.MinUsage,
-            Labels  = consumptionSeries.Labels,
-            Current = consumptionSeries.Current,
-            Previous = consumptionSeries.Previous
-        };
+        // ── Consumption Graph (Calculated live from MeterReadings) ──────────────
+        var consumptionGraphDto = await _analytics.GetConsumptionChartAsync(User, "user", userId, range, null);
 
         // ── Recent Bills (top 5) ──────────────────────────────────────────────
         var recentBills = bills.Take(5).Select(b => new RecentBillDto
@@ -157,12 +148,12 @@ public class DashboardController : ControllerBase
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // GET /api/Dashboard/zone/{zoneId}
-    // Returns full Zone Admin dashboard data in a single roundtrip
+    // GET /api/Dashboard/zone/{zoneId}?range=day|week|month|year
+    // Returns full Zone Admin dashboard data in a single roundtrip (live reading charts)
     // ─────────────────────────────────────────────────────────────────────────
     [Authorize(Roles = "zone_admin,enterprise")] // End users cannot access zone-level dashboard
     [HttpGet("zone/{zoneId}")]
-    public async Task<ActionResult<ZoneAdminDashboardDto>> GetZoneAdminDashboard(string zoneId)
+    public async Task<ActionResult<ZoneAdminDashboardDto>> GetZoneAdminDashboard(string zoneId, [FromQuery] string range = "month")
     {
         if (!User.CanAccessZone(zoneId))
             return Forbid();
@@ -249,20 +240,8 @@ public class DashboardController : ControllerBase
             })
             .ToListAsync();
 
-        // ── Consumption Graph ─────────────────────────────────────────────────
-        var consumptionSeries = await _context.ConsumptionSeries
-            .FirstOrDefaultAsync(cs => cs.Scope == "zone" && cs.ScopeId == zoneId && cs.Range == "month");
-
-        ConsumptionGraphDto? trendDto = consumptionSeries == null ? null : new ConsumptionGraphDto
-        {
-            Total    = consumptionSeries.TotalConsumption,
-            Average  = consumptionSeries.AverageConsumption,
-            Max      = consumptionSeries.MaxUsage,
-            Min      = consumptionSeries.MinUsage,
-            Labels   = consumptionSeries.Labels,
-            Current  = consumptionSeries.Current,
-            Previous = consumptionSeries.Previous
-        };
+        // ── Consumption Graph (Calculated live from MeterReadings) ──────────────
+        var trendDto = await _analytics.GetConsumptionChartAsync(User, "zone", zoneId, range, null);
 
         return Ok(new ZoneAdminDashboardDto
         {

@@ -416,27 +416,9 @@ public static class DataGenerator
         context.SaveChanges();
 
         // ----------------------------------------------------
-        // 7. METER READINGS (48 Hourly Telemetry Readings for MTR-1001)
+        // 7. METER READINGS (Multi-Month Telemetry across Zones for Day/Week/Month/Year charts)
         // ----------------------------------------------------
-        var readings = new List<MeterReading>();
-        var baseTime = DateTime.UtcNow.Date.AddDays(-2);
-        double cumReading = 2400.0;
-        for (int h = 0; h < 48; h++)
-        {
-            int hourOfDay = h % 24;
-            double cons = (hourOfDay is >= 18 and <= 22) ? 1.4 : (hourOfDay is >= 6 and <= 9) ? 1.0 : 0.4;
-            cumReading += cons;
-            readings.Add(new MeterReading
-            {
-                Id = $"RDG-{h:D3}",
-                MeterId = "MTR-1001",
-                Timestamp = baseTime.AddHours(h),
-                Granularity = "hourly",
-                Reading = Math.Round(cumReading, 2),
-                Consumption = Math.Round(cons, 2),
-                Note = (hourOfDay is >= 18 and <= 22) ? "Peak evening usage" : null
-            });
-        }
+        var readings = GenerateMultiMonthMeterReadings(meters);
         context.MeterReadings.AddRange(readings);
         context.SaveChanges();
 
@@ -686,5 +668,84 @@ public static class DataGenerator
         }
 
         return Math.Round(cost, 2);
+    }
+
+    /// <summary>
+    /// Generates deterministic multi-month telemetry across representative meters in every zone
+    /// (including USR-006's MTR-1001 and MTR-1049):
+    /// - Full 24 hourly readings/day for the most recent 65 days (supports Day 24h, Week 7d, Month W1-5)
+    /// - Daily summary points across the preceding 18 months (supports 12-month Year &amp; YoY comparison)
+    /// </summary>
+    public static List<MeterReading> GenerateMultiMonthMeterReadings(IEnumerable<Meter> allMeters)
+    {
+        var selectedMeters = allMeters
+            .Where(m => m.Id == "MTR-1001" || m.Id == "MTR-1049")
+            .Concat(
+                allMeters
+                    .GroupBy(m => m.ZoneId)
+                    .SelectMany(g => g.Take(2)))
+            .GroupBy(m => m.Id)
+            .Select(g => g.First())
+            .ToList();
+
+        var readings = new List<MeterReading>();
+        var todayUtc = DateTime.UtcNow.Date;
+        int rdgCounter = 1;
+
+        for (int mIdx = 0; mIdx < selectedMeters.Count; mIdx++)
+        {
+            var meter = selectedMeters[mIdx];
+            double zoneScale = meter.TariffId == "TRF-COM" ? 1.45 : 1.0;
+            double meterOffset = (mIdx % 4) * 0.08;
+            double cumReading = 1200.0 + mIdx * 250.0;
+
+            // Preceding ~18 months up to 66 days ago: 1 daily reading at 12:00 UTC
+            for (int d = -610; d < -65; d++)
+            {
+                var ts = todayUtc.AddDays(d).AddHours(12);
+                double seasonal = 1.0 + 0.15 * Math.Sin(ts.Month / 12.0 * Math.PI * 2);
+                double dailyCons = Math.Round((8.5 + (Math.Abs(d) % 5) * 0.6) * (zoneScale + meterOffset) * seasonal, 2);
+                cumReading += dailyCons;
+
+                readings.Add(new MeterReading
+                {
+                    Id = $"RDG-{rdgCounter:D6}",
+                    MeterId = meter.Id,
+                    Timestamp = ts,
+                    Granularity = "daily",
+                    Reading = Math.Round(cumReading, 2),
+                    Consumption = dailyCons,
+                    Note = null
+                });
+                rdgCounter++;
+            }
+
+            // Recent 65 days (inclusive of today): full 24 hourly readings per day
+            for (int d = -65; d <= 0; d++)
+            {
+                var dayDate = todayUtc.AddDays(d);
+                for (int h = 0; h < 24; h++)
+                {
+                    double baseHourly = (h is >= 18 and <= 22) ? 1.15 : (h is >= 6 and <= 9) ? 0.78 : (h is >= 10 and <= 17) ? 0.48 : 0.25;
+                    double variation = ((Math.Abs(d) + h + mIdx) % 5) * 0.05;
+                    double cons = Math.Round((baseHourly + variation) * (zoneScale + meterOffset), 2);
+                    cumReading += cons;
+
+                    readings.Add(new MeterReading
+                    {
+                        Id = $"RDG-{rdgCounter:D6}",
+                        MeterId = meter.Id,
+                        Timestamp = dayDate.AddHours(h),
+                        Granularity = "hourly",
+                        Reading = Math.Round(cumReading, 2),
+                        Consumption = cons,
+                        Note = (h is >= 18 and <= 22) ? "Peak evening usage" : null
+                    });
+                    rdgCounter++;
+                }
+            }
+        }
+
+        return readings;
     }
 }

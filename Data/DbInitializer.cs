@@ -48,6 +48,19 @@ public static class DbInitializer
                 context.SaveChanges();
             }
 
+            // PHASE 2: Non-destructive upgrade if MeterReadings still has only the small starter (< 100 rows)
+            if (context.MeterReadings.Count() < 100)
+            {
+                var meters = context.Meters.AsNoTracking().ToList();
+                if (meters.Count > 0)
+                {
+                    context.MeterReadings.ExecuteDelete();
+                    var expandedReadings = DataGenerator.GenerateMultiMonthMeterReadings(meters);
+                    context.MeterReadings.AddRange(expandedReadings);
+                    context.SaveChanges();
+                }
+            }
+
             return; // Already seeded
         }
 
