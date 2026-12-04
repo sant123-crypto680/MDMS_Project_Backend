@@ -1,6 +1,8 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using MDMS_PRoject_Backend.Authorization;
 using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
 
@@ -8,6 +10,7 @@ namespace MDMS_PRoject_Backend.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class NotificationsController : ControllerBase
 {
     private readonly ApplicationDbContext _context;
@@ -24,6 +27,12 @@ public class NotificationsController : ControllerBase
         [FromQuery] string? type)
     {
         var query = _context.Notifications.AsQueryable();
+
+        // Non-enterprise callers can only read their own notifications
+        if (!User.IsEnterprise())
+        {
+            userId = User.GetUserId();
+        }
 
         if (!string.IsNullOrEmpty(userId))
         {
@@ -46,9 +55,13 @@ public class NotificationsController : ControllerBase
     {
         var notification = await _context.Notifications.FindAsync(id);
         if (notification == null) return NotFound();
+        if (!User.IsEnterprise() && notification.UserId != User.GetUserId())
+            return Forbid();
+
         return notification;
     }
 
+    [Authorize(Roles = "zone_admin,enterprise")]
     [HttpPost]
     public async Task<ActionResult<Notification>> CreateNotification(Notification notification)
     {
@@ -57,6 +70,7 @@ public class NotificationsController : ControllerBase
         return CreatedAtAction(nameof(GetNotification), new { id = notification.Id }, notification);
     }
 
+    [Authorize(Roles = "zone_admin,enterprise")]
     [HttpPut("{id}")]
     public async Task<IActionResult> UpdateNotification(string id, Notification notification)
     {
@@ -81,6 +95,8 @@ public class NotificationsController : ControllerBase
     {
         var notification = await _context.Notifications.FindAsync(id);
         if (notification == null) return NotFound();
+        if (!User.IsEnterprise() && notification.UserId != User.GetUserId())
+            return Forbid();
 
         notification.IsRead = true;
         await _context.SaveChangesAsync();
@@ -109,6 +125,8 @@ public class NotificationsController : ControllerBase
     {
         var notification = await _context.Notifications.FindAsync(id);
         if (notification == null) return NotFound();
+        if (!User.IsEnterprise() && notification.UserId != User.GetUserId())
+            return Forbid();
 
         _context.Notifications.Remove(notification);
         await _context.SaveChangesAsync();

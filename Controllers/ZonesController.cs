@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using MDMS_PRoject_Backend.Authorization;
 using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
 using MDMS_PRoject_Backend.Models.Common;
@@ -16,11 +17,19 @@ public class ZonesController : ControllerBase
 {
     private readonly ApplicationDbContext _context;
     private readonly AuditService _audit;
+    private readonly TokenService _tokenService;
+    private readonly IEmailService _emailService;
 
-    public ZonesController(ApplicationDbContext context, AuditService audit)
+    public ZonesController(
+        ApplicationDbContext context,
+        AuditService audit,
+        TokenService tokenService,
+        IEmailService emailService)
     {
         _context = context;
         _audit = audit;
+        _tokenService = tokenService;
+        _emailService = emailService;
     }
 
     // PHASE 2: Server-side search, filter, sort, and pagination + zone scoping for zone_admin
@@ -89,15 +98,83 @@ public class ZonesController : ControllerBase
     [HttpPost]
     public async Task<ActionResult<Zone>> CreateZone(Zone zone)
     {
+        if (string.IsNullOrWhiteSpace(zone.Name))
+            return BadRequest(new { message = "Zone Name is required." });
+
+        if (string.IsNullOrWhiteSpace(zone.Id))
+            zone.Id = $"ZN-{Guid.NewGuid().ToString("N")[..4].ToUpper()}";
+
+        if (await _context.Zones.AnyAsync(z => z.Id == zone.Id || z.Name.ToLower() == zone.Name.ToLower()))
+            return Conflict(new { message = $"Zone ID '{zone.Id}' or Name '{zone.Name}' already exists." });
+
+        User? assignedAdmin = null;
+        if (!string.IsNullOrWhiteSpace(zone.AdminId))
+        {
+            assignedAdmin = await _context.Users.FindAsync(zone.AdminId);
+            if (assignedAdmin == null)
+                return BadRequest(new { message = $"Assigned Admin '{zone.AdminId}' was not found." });
+
+            zone.AdminName = assignedAdmin.Name;
+            assignedAdmin.ZoneId = zone.Id;
+            assignedAdmin.ZoneName = zone.Name;
+        }
+
         _context.Zones.Add(zone);
+
+        // Create default ZoneSettings automatically for the new zone
+        _context.ZoneSettings.Add(new ZoneSettings
+        {
+            Id = $"ZST-{Guid.NewGuid().ToString("N")[..6].ToUpper()}",
+            ZoneId = zone.Id,
+            HighConsumptionThreshold = 35.0,
+            LowConsumptionThreshold = 1.0,
+            AbnormalReadingFrequency = 5.0,
+            InactiveMeterHours = 12.0,
+            NotifyEmail = true,
+            NotifySms = false,
+            NotifyInApp = true
+        });
+
         await _context.SaveChangesAsync();
+
+        if (assignedAdmin != null)
+        {
+            var (_, setupLink) = await _tokenService.CreateActionTokenAsync(_context, assignedAdmin.Id, "setup", expiryMinutes: 1440);
+            await _emailService.SendAccountSetupEmailAsync(assignedAdmin.Email, assignedAdmin.Name, assignedAdmin.Role, zone.Name, setupLink);
+        }
+
         await _audit.LogAsync(User, "Created zone", $"Zone {zone.Id} ({zone.Name})");
         return CreatedAtAction(nameof(GetZone), new { id = zone.Id }, zone);
     }
+
+    // GET: api/Zones/{id}/deactivation-impact - Shows affected meter and customer counts before deactivation confirmation
+    [Authorize(Roles = "enterprise")]
+    [HttpGet("{id}/deactivation-impact")]
+    public async Task<IActionResult> GetDeactivationImpact(string id)
+    {
+        var zone = await _context.Zones.FindAsync(id);
+        if (zone == null) return NotFound();
+
+        var affectedMetersCount = await _context.Meters.CountAsync(m => m.ZoneId == id && m.Status == "Active");
+        var affectedCustomersCount = await _context.Users.CountAsync(u => u.ZoneId == id && u.Role == "end_user" && u.Status == "Active");
+
+        return Ok(new
+        {
+            zoneId = zone.Id,
+            zoneName = zone.Name,
+            currentStatus = zone.Status,
+            affectedMetersCount,
+            affectedCustomersCount
+        });
+    }
+
     // GET: api/Zones/ZN-002/customers
 [HttpGet("{zoneId}/customers")]
 public async Task<IActionResult> GetZoneCustomers(string zoneId)
 {
+    if (!User.CanAccessZone(zoneId))
+        return Forbid();
+
     // Check whether the requested zone exists
     var zoneExists = await _context.Zones
         .AnyAsync(z => z.Id == zoneId);

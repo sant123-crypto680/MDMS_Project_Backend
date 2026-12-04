@@ -28,6 +28,10 @@ public class ApplicationDbContext : DbContext
     public DbSet<UserStatusStats> UserStatusStats => Set<UserStatusStats>();
     // Stores refresh tokens for JWT authentication
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    // Stores hashed single-use password reset / account setup tokens
+    public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
+    // Stores local email previews when SMTP is unconfigured in Development
+    public DbSet<DevMailMessage> DevMailMessages => Set<DevMailMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -217,5 +221,19 @@ public class ApplicationDbContext : DbContext
                   .HasForeignKey(rt => rt.UserId)
                   .OnDelete(DeleteBehavior.Cascade);
         });
+
+        // 14. PasswordResetToken relationship (Single-use expiring tokens per User)
+        modelBuilder.Entity<PasswordResetToken>(entity =>
+        {
+            entity.HasKey(t => t.Id);
+            entity.HasIndex(t => t.TokenHash).IsUnique();
+            entity.HasOne(t => t.User)
+                  .WithMany(u => u.PasswordResetTokens)
+                  .HasForeignKey(t => t.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // 15. DevMailMessage table
+        modelBuilder.Entity<DevMailMessage>().HasKey(m => m.Id);
     }
 }

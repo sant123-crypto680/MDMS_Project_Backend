@@ -20,7 +20,11 @@ public class AuditService
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         var userName = user.FindFirstValue(ClaimTypes.Name) ?? "System";
+        await LogForUserAsync(userId, userName, action, resource, status);
+    }
 
+    public async Task LogForUserAsync(string? userId, string userName, string action, string resource, string status = "Success")
+    {
         _context.AuditLogs.Add(new AuditLog
         {
             Id = $"AUD-{Guid.NewGuid().ToString("N")[..8].ToUpper()}",

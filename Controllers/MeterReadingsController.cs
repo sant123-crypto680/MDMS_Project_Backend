@@ -1,5 +1,7 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using MDMS_PRoject_Backend.Authorization;
 using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
 using MDMS_PRoject_Backend.Models.Common;
@@ -8,6 +10,7 @@ namespace MDMS_PRoject_Backend.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class MeterReadingsController : ControllerBase
 {
     private readonly ApplicationDbContext _context;
@@ -28,6 +31,20 @@ public class MeterReadingsController : ControllerBase
         [FromQuery] int pageSize = 24)
     {
         var query = _context.MeterReadings.AsQueryable();
+
+        // Scope readings by role/zone
+        if (User.IsEndUser())
+        {
+            var myUserId = User.GetUserId();
+            var myMeterIds = _context.Meters.Where(m => m.OwnerId == myUserId).Select(m => m.Id);
+            query = query.Where(r => myMeterIds.Contains(r.MeterId));
+        }
+        else if (User.IsZoneAdmin())
+        {
+            var myZoneId = User.GetZoneId();
+            var zoneMeterIds = _context.Meters.Where(m => m.ZoneId == myZoneId).Select(m => m.Id);
+            query = query.Where(r => zoneMeterIds.Contains(r.MeterId));
+        }
 
         if (!string.IsNullOrEmpty(meterId))     query = query.Where(r => r.MeterId == meterId);
         if (!string.IsNullOrEmpty(granularity)) query = query.Where(r => r.Granularity.ToLower() == granularity.ToLower());
@@ -52,11 +69,15 @@ public class MeterReadingsController : ControllerBase
     [HttpGet("{id}")]
     public async Task<ActionResult<MeterReading>> GetMeterReading(string id)
     {
-        var reading = await _context.MeterReadings.FindAsync(id);
+        var reading = await _context.MeterReadings.Include(r => r.Meter).FirstOrDefaultAsync(r => r.Id == id);
         if (reading == null) return NotFound();
+        if (reading.Meter != null && !User.CanAccessUser(reading.Meter.OwnerId, reading.Meter.ZoneId))
+            return Forbid();
+
         return reading;
     }
 
+    [Authorize(Roles = "enterprise")] // Live telemetry ingestion is Phase 3
     [HttpPost]
     public async Task<ActionResult<MeterReading>> CreateMeterReading(MeterReading reading)
     {
@@ -65,6 +86,7 @@ public class MeterReadingsController : ControllerBase
         return CreatedAtAction(nameof(GetMeterReading), new { id = reading.Id }, reading);
     }
 
+    [Authorize(Roles = "enterprise")]
     [HttpPut("{id}")]
     public async Task<IActionResult> UpdateMeterReading(string id, MeterReading reading)
     {
@@ -84,6 +106,7 @@ public class MeterReadingsController : ControllerBase
         return NoContent();
     }
 
+    [Authorize(Roles = "enterprise")]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteMeterReading(string id)
     {

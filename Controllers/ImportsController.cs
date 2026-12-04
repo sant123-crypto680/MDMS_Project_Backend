@@ -17,11 +17,19 @@ public class ImportsController : ControllerBase
 {
     private readonly ApplicationDbContext _context;
     private readonly AuditService _audit;
+    private readonly TokenService _tokenService;
+    private readonly IEmailService _emailService;
 
-    public ImportsController(ApplicationDbContext context, AuditService audit)
+    public ImportsController(
+        ApplicationDbContext context,
+        AuditService audit,
+        TokenService tokenService,
+        IEmailService emailService)
     {
         _context = context;
         _audit = audit;
+        _tokenService = tokenService;
+        _emailService = emailService;
     }
 
     // POST /api/imports/customers?preview=true
@@ -41,9 +49,8 @@ public class ImportsController : ControllerBase
 
         using var reader = new StreamReader(file.OpenReadStream());
         int rowNum = 0;
-        while (!reader.EndOfStream)
+        while (await reader.ReadLineAsync() is { } line)
         {
-            var line = await reader.ReadLineAsync();
             rowNum++;
             if (rowNum == 1 || string.IsNullOrWhiteSpace(line)) continue; // Skip header
 
@@ -92,6 +99,13 @@ public class ImportsController : ControllerBase
         {
             _context.Users.AddRange(validRows);
             await _context.SaveChangesAsync();
+
+            foreach (var importedUser in validRows)
+            {
+                var (_, setupLink) = await _tokenService.CreateActionTokenAsync(_context, importedUser.Id, "setup", expiryMinutes: 1440);
+                await _emailService.SendAccountSetupEmailAsync(importedUser.Email, importedUser.Name, importedUser.Role, importedUser.ZoneName, setupLink);
+            }
+
             await _audit.LogAsync(User, "Imported customers CSV", $"{validRows.Count} customers imported");
         }
 
@@ -121,9 +135,8 @@ public class ImportsController : ControllerBase
 
         using var reader = new StreamReader(file.OpenReadStream());
         int rowNum = 0;
-        while (!reader.EndOfStream)
+        while (await reader.ReadLineAsync() is { } line)
         {
-            var line = await reader.ReadLineAsync();
             rowNum++;
             if (rowNum == 1 || string.IsNullOrWhiteSpace(line)) continue;
 

@@ -44,6 +44,8 @@ builder.Services.AddCors(options =>
 builder.Services.AddScoped<TokenService>();
 // PHASE 2: Register AuditService for automatic audit logging of admin actions
 builder.Services.AddScoped<AuditService>();
+// PHASE 2: Register EmailService (SMTP + local DevMailbox fallback)
+builder.Services.AddScoped<IEmailService, EmailService>();
 
 // Configure JWT Bearer Authentication (runs on every request to validate Access Token)
 var jwtSection = builder.Configuration.GetSection("Jwt");

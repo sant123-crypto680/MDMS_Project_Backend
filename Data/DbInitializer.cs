@@ -58,6 +58,9 @@ public static class DbInitializer
     public static void ResetAndSeed(ApplicationDbContext context)
     {
         // Clear child-to-parent tables in foreign key order
+        context.PasswordResetTokens.ExecuteDelete();
+        context.RefreshTokens.ExecuteDelete();
+        context.DevMailMessages.ExecuteDelete();
         context.BillDays.ExecuteDelete();
         context.Payments.ExecuteDelete();
         context.Bills.ExecuteDelete();

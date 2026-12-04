@@ -47,4 +47,8 @@ public class User
     // All refresh tokens issued to this user across devices/sessions
     [JsonIgnore]
     public ICollection<RefreshToken> RefreshTokens { get; set; } = new List<RefreshToken>();
+
+    // Single-use password reset / account setup tokens
+    [JsonIgnore]
+    public ICollection<PasswordResetToken> PasswordResetTokens { get; set; } = new List<PasswordResetToken>();
 }

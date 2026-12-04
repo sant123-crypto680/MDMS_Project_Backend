@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using MDMS_PRoject_Backend.Authorization;
 using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
 using MDMS_PRoject_Backend.Models.Common;
@@ -11,6 +12,7 @@ namespace MDMS_PRoject_Backend.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class MetersController : ControllerBase
 {
     private readonly ApplicationDbContext _context;
@@ -88,6 +90,9 @@ public class MetersController : ControllerBase
             .FirstOrDefaultAsync(m => m.Id == id);
 
         if (meter == null) return NotFound();
+        if (!User.CanAccessUser(meter.OwnerId, meter.ZoneId))
+            return Forbid();
+
         return meter;
     }
 
@@ -95,25 +100,70 @@ public class MetersController : ControllerBase
     [HttpPost]
     public async Task<ActionResult<Meter>> CreateMeter(Meter meter)
     {
-        if (User.IsInRole("zone_admin"))
+        if (string.IsNullOrWhiteSpace(meter.Id))
+            meter.Id = $"MTR-{Guid.NewGuid().ToString("N")[..5].ToUpper()}";
+
+        if (await _context.Meters.AnyAsync(m => m.Id.ToLower() == meter.Id.ToLower()))
+            return Conflict(new { message = $"Meter ID '{meter.Id}' already exists." });
+
+        if (User.IsZoneAdmin())
         {
-            meter.ZoneId = User.FindFirstValue("ZoneId") ?? meter.ZoneId;
+            meter.ZoneId = User.GetZoneId() ?? meter.ZoneId;
         }
+
+        // Enforce 1 Owner + 1 Zone business rule
+        var owner = await _context.Users.FindAsync(meter.OwnerId);
+        if (owner == null)
+            return BadRequest(new { message = $"Owner '{meter.OwnerId}' not found." });
+
+        if (owner.ZoneId != meter.ZoneId)
+            return BadRequest(new { message = "Meter ZoneId must match the owner's assigned ZoneId." });
+
+        var zone = await _context.Zones.FindAsync(meter.ZoneId);
+        if (zone == null)
+            return BadRequest(new { message = $"Zone '{meter.ZoneId}' not found." });
+
+        var tariff = await _context.Tariffs.FindAsync(meter.TariffId);
+        if (tariff == null)
+            return BadRequest(new { message = $"Tariff '{meter.TariffId}' not found." });
+
+        meter.OwnerName = owner.Name;
+        meter.ZoneName = zone.Name;
+        meter.TariffCategory = tariff.Category;
+
         _context.Meters.Add(meter);
+        owner.MeterCount += 1;
+        zone.TotalMeters += 1;
+
         await _context.SaveChangesAsync();
-        await _audit.LogAsync(User, "Created meter", $"Meter {meter.Id}");
+        await _audit.LogAsync(User, "Created meter", $"Meter {meter.Id} (Owner {owner.Id})");
         return CreatedAtAction(nameof(GetMeter), new { id = meter.Id }, meter);
     }
 
+    [Authorize(Roles = "zone_admin,enterprise")]
     [HttpPut("{id}")]
     public async Task<IActionResult> UpdateMeter(string id, Meter meter)
     {
         if (id != meter.Id) return BadRequest("ID mismatch");
 
+        var existing = await _context.Meters.AsNoTracking().FirstOrDefaultAsync(m => m.Id == id);
+        if (existing == null) return NotFound();
+
+        if (!User.CanAccessZone(existing.ZoneId))
+            return Forbid();
+
+        if (User.IsZoneAdmin())
+            meter.ZoneId = existing.ZoneId; // Zone Admin cannot reassign meter to another zone
+
+        var owner = await _context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == meter.OwnerId);
+        if (owner == null || owner.ZoneId != meter.ZoneId)
+            return BadRequest(new { message = "Meter must belong to one valid owner in the same zone." });
+
         _context.Entry(meter).State = EntityState.Modified;
         try
         {
             await _context.SaveChangesAsync();
+            await _audit.LogAsync(User, "Updated meter", $"Meter {meter.Id}");
         }
         catch (DbUpdateConcurrencyException)
         {

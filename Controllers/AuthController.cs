@@ -16,12 +16,21 @@ public class AuthController : ControllerBase
     private readonly ApplicationDbContext _context;
     private readonly TokenService _tokenService;
     private readonly IConfiguration _config;
+    private readonly IEmailService _emailService;
+    private readonly AuditService _audit;
 
-    public AuthController(ApplicationDbContext context, TokenService tokenService, IConfiguration config)
+    public AuthController(
+        ApplicationDbContext context,
+        TokenService tokenService,
+        IConfiguration config,
+        IEmailService emailService,
+        AuditService audit)
     {
         _context = context;
         _tokenService = tokenService;
         _config = config;
+        _emailService = emailService;
+        _audit = audit;
     }
 
     // POST: api/Auth/login
@@ -45,8 +54,8 @@ public class AuthController : ControllerBase
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "Your account is deactivated. Please contact an administrator." });
         }
 
-        // STEP 2: Check whether role matches
-        if (user.Role.ToLower() != request.Role.ToLower())
+        // STEP 2: Check whether role matches (only if caller explicitly specified Role in LoginRequest)
+        if (!string.IsNullOrWhiteSpace(request.Role) && user.Role.ToLower() != request.Role.ToLower())
         {
             return BadRequest(new { message = "Role does not match" });
         }
@@ -188,5 +197,79 @@ public class AuthController : ControllerBase
         await _context.SaveChangesAsync();
 
         return Ok(new { message = "Password changed successfully." });
+    }
+
+    // PHASE 2: POST /api/Auth/forgot-password
+    // Public endpoint: never reveals whether the email exists. Sends a 30-min single-use reset link if active.
+    [AllowAnonymous]
+    [HttpPost("forgot-password")]
+    public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Email))
+            return BadRequest(new { message = "Email is required." });
+
+        var user = await _context.Users
+            .FirstOrDefaultAsync(u => u.Email.ToLower() == request.Email.Trim().ToLower());
+
+        if (user != null && !user.Status.Equals("Deactivated", StringComparison.OrdinalIgnoreCase))
+        {
+            var (_, resetLink) = await _tokenService.CreateActionTokenAsync(_context, user.Id, "reset", expiryMinutes: 30);
+            await _emailService.SendPasswordResetEmailAsync(user.Email, user.Name, resetLink);
+        }
+
+        // Always return generic confirmation so attackers cannot enumerate registered emails
+        return Ok(new { message = "Check your email. If an account exists, a password reset link has been sent (valid for 30 minutes)." });
+    }
+
+    // PHASE 2: POST /api/Auth/reset-password
+    // Public endpoint: validates single-use, unexpired reset/setup token, sets new password, revokes refresh tokens.
+    [AllowAnonymous]
+    [HttpPost("reset-password")]
+    public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Token) || string.IsNullOrWhiteSpace(request.NewPassword))
+            return BadRequest(new { message = "Token and new password are required." });
+
+        if (request.NewPassword.Length < 5)
+            return BadRequest(new { message = "New password must be at least 5 characters long." });
+
+        var tokenHash = TokenService.HashToken(request.Token.Trim());
+        var resetRecord = await _context.PasswordResetTokens
+            .Include(t => t.User)
+            .FirstOrDefaultAsync(t => t.TokenHash == tokenHash);
+
+        if (resetRecord == null || resetRecord.UsedAt != null || resetRecord.ExpiresAt <= DateTime.UtcNow || resetRecord.User == null)
+        {
+            return BadRequest(new { message = "This reset link is invalid, expired, or has already been used." });
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Email) &&
+            !resetRecord.User.Email.Equals(request.Email.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return BadRequest(new { message = "This reset link does not match the provided email." });
+        }
+
+        if (resetRecord.User.Status.Equals("Deactivated", StringComparison.OrdinalIgnoreCase))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Your account is deactivated." });
+        }
+
+        var hasher = new PasswordHasher<User>();
+        resetRecord.User.PasswordHash = hasher.HashPassword(resetRecord.User, request.NewPassword);
+        resetRecord.UsedAt = DateTime.UtcNow;
+
+        // Revoke any active refresh tokens so existing sessions must re-authenticate with the new password
+        var activeRefreshTokens = await _context.RefreshTokens
+            .Where(rt => rt.UserId == resetRecord.UserId && rt.RevokedAt == null)
+            .ToListAsync();
+        foreach (var rt in activeRefreshTokens)
+        {
+            rt.RevokedAt = DateTime.UtcNow;
+        }
+
+        await _context.SaveChangesAsync();
+        await _audit.LogForUserAsync(resetRecord.User.Id, resetRecord.User.Name, "Reset password", $"User {resetRecord.User.Id}");
+
+        return Ok(new { message = "Password has been reset successfully. You can now log in." });
     }
 }

@@ -1,8 +1,9 @@
+using MDMS_PRoject_Backend.Authorization;
+using MDMS_PRoject_Backend.Data;
+using MDMS_PRoject_Backend.Models.DTOs;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Data;
-using MDMS_PRoject_Backend.Models.DTOs;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
@@ -21,16 +22,22 @@ public class DashboardController : ControllerBase
     // GET /api/Dashboard/end-user/{userId}
     // Returns full End-User dashboard data in a single roundtrip
     // ─────────────────────────────────────────────────────────────────────────
-    [Authorize(Roles = "end_user,zone_admin,enterprise")] // Any authenticated role can view end-user dashboard
+    [Authorize(Roles = "end_user,zone_admin,enterprise")] // Any authenticated role can view end-user dashboard within permitted scope
     [HttpGet("end-user/{userId}")]
     public async Task<ActionResult<EndUserDashboardDto>> GetEndUserDashboard(string userId)
     {
+        if (User.IsEndUser() && User.GetUserId() != userId)
+            return Forbid();
+
         var user = await _context.Users
             .Include(u => u.Zone)
             .FirstOrDefaultAsync(u => u.Id == userId);
 
         if (user == null)
             return NotFound(new { message = $"User '{userId}' not found." });
+
+        if (!User.CanAccessUser(user.Id, user.ZoneId))
+            return Forbid();
 
         // ── Meters ──────────────────────────────────────────────────────────
         var meters = await _context.Meters
@@ -157,6 +164,9 @@ public class DashboardController : ControllerBase
     [HttpGet("zone/{zoneId}")]
     public async Task<ActionResult<ZoneAdminDashboardDto>> GetZoneAdminDashboard(string zoneId)
     {
+        if (!User.CanAccessZone(zoneId))
+            return Forbid();
+
         var zone = await _context.Zones
             .Include(z => z.Admin)
             .FirstOrDefaultAsync(z => z.Id == zoneId);

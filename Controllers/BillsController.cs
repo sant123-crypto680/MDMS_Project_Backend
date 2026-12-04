@@ -1,6 +1,8 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using MDMS_PRoject_Backend.Authorization;
 using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
 using MDMS_PRoject_Backend.Models.Common;
@@ -11,6 +13,7 @@ namespace MDMS_PRoject_Backend.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class BillsController : ControllerBase
 {
     private readonly ApplicationDbContext _context;
@@ -39,6 +42,15 @@ public class BillsController : ControllerBase
             .Include(b => b.Meter)
             .Include(b => b.Zone)
             .AsQueryable();
+
+        if (User.IsEndUser())
+        {
+            userId = User.GetUserId();
+        }
+        else if (User.IsZoneAdmin())
+        {
+            zoneId = User.GetZoneId();
+        }
 
         if (!string.IsNullOrEmpty(userId))        query = query.Where(b => b.UserId == userId);
         if (!string.IsNullOrEmpty(meterId))       query = query.Where(b => b.MeterId == meterId);
@@ -72,6 +84,18 @@ public class BillsController : ControllerBase
     [HttpGet("user-summary/{userId}")]
     public async Task<IActionResult> GetUserBillSummary(string userId)
     {
+        if (User.IsEndUser() && User.GetUserId() != userId)
+            return Forbid();
+
+        if (User.IsZoneAdmin())
+        {
+            var targetUser = await _context.Users.FindAsync(userId);
+            if (targetUser == null)
+                return NotFound(new { message = $"User '{userId}' not found." });
+            if (targetUser.ZoneId != User.GetZoneId())
+                return Forbid();
+        }
+
         var latestBill = await _context.Bills
             .Where(b => b.UserId == userId)
             .OrderByDescending(b => b.BillingMonth)
@@ -167,9 +191,13 @@ public class BillsController : ControllerBase
             .FirstOrDefaultAsync(b => b.Id == id);
 
         if (bill == null) return NotFound();
+        if (!User.CanAccessUser(bill.UserId, bill.ZoneId))
+            return Forbid();
+
         return bill;
     }
 
+    [Authorize(Roles = "enterprise")] // Bills are read-only in Phase 2
     [HttpPost]
     public async Task<ActionResult<Bill>> CreateBill(Bill bill)
     {
@@ -178,6 +206,7 @@ public class BillsController : ControllerBase
         return CreatedAtAction(nameof(GetBill), new { id = bill.Id }, bill);
     }
 
+    [Authorize(Roles = "enterprise")]
     [HttpPut("{id}")]
     public async Task<IActionResult> UpdateBill(string id, Bill bill)
     {
@@ -197,6 +226,7 @@ public class BillsController : ControllerBase
         return NoContent();
     }
 
+    [Authorize(Roles = "enterprise")]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteBill(string id)
     {

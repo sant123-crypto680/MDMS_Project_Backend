@@ -2,7 +2,9 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.IdentityModel.Tokens;
 
 namespace MDMS_PRoject_Backend.Services;
@@ -65,5 +67,41 @@ public class TokenService
         using var rng = RandomNumberGenerator.Create();
         rng.GetBytes(randomBytes);
         return Convert.ToBase64String(randomBytes);
+    }
+
+    /// <summary>
+    /// Creates a cryptographically random URL-safe token, persists its SHA-256 hash in PasswordResetTokens,
+    /// and returns the raw token + full frontend link for email dispatch.
+    /// </summary>
+    public async Task<(string RawToken, string ActionLink)> CreateActionTokenAsync(
+        ApplicationDbContext db,
+        string userId,
+        string purpose = "reset",
+        int expiryMinutes = 30)
+    {
+        var rawBytes = RandomNumberGenerator.GetBytes(32);
+        var rawToken = WebEncoders.Base64UrlEncode(rawBytes);
+
+        db.PasswordResetTokens.Add(new PasswordResetToken
+        {
+            Id = Guid.NewGuid().ToString(),
+            UserId = userId,
+            TokenHash = HashToken(rawToken),
+            Purpose = purpose,
+            ExpiresAt = DateTime.UtcNow.AddMinutes(expiryMinutes),
+            CreatedAt = DateTime.UtcNow
+        });
+
+        await db.SaveChangesAsync();
+
+        var frontendBase = (_config["FrontendBaseUrl"] ?? "http://localhost:3000").TrimEnd('/');
+        var link = $"{frontendBase}/reset-password/{rawToken}";
+        return (rawToken, link);
+    }
+
+    public static string HashToken(string rawToken)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(rawToken));
+        return Convert.ToHexString(bytes);
     }
 }
