@@ -5,10 +5,8 @@ using Microsoft.EntityFrameworkCore;
 using MDMS_PRoject_Backend.Authorization;
 using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
-using MDMS_PRoject_Backend.Models.Common;
+using MDMS_PRoject_Backend.Services;
 using MDMS_PRoject_Backend.Utils;
-using QuestPDF.Fluent;
-using QuestPDF.Helpers;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
@@ -18,10 +16,12 @@ namespace MDMS_PRoject_Backend.Controllers;
 public class BillsController : ControllerBase
 {
     private readonly ApplicationDbContext _context;
+    private readonly IReportPdfService _reports;
 
-    public BillsController(ApplicationDbContext context)
+    public BillsController(ApplicationDbContext context, IReportPdfService reports)
     {
         _context = context;
+        _reports = reports;
     }
 
     // GET /api/Bills?userId=&meterId=&zoneId=&billingMonth=&status=&search=&minAmount=&maxAmount=&dueFrom=&dueTo=&sortBy=date_desc&page=1&pageSize=10
@@ -143,51 +143,12 @@ public class BillsController : ControllerBase
         });
     }
 
-    // PHASE 2: GET /api/Bills/{id}/pdf - Generates a downloadable PDF invoice for a bill
+    // PHASE 2: GET /api/Bills/{id}/pdf - Generates downloadable PDF invoice including stored BillDays breakdown
     [HttpGet("{id}/pdf")]
     public async Task<IActionResult> DownloadBillPdf(string id)
     {
-        var bill = await _context.Bills
-            .Include(b => b.User)
-            .Include(b => b.Meter)
-            .Include(b => b.Zone)
-            .FirstOrDefaultAsync(b => b.Id == id);
-
-        if (bill == null) return NotFound();
-
-        // Enforce ownership/zone scope so users cannot download another customer's bill PDF
-        if (User.IsInRole("end_user") && bill.UserId != User.FindFirstValue(ClaimTypes.NameIdentifier))
-            return Forbid();
-        if (User.IsInRole("zone_admin") && bill.ZoneId != User.FindFirstValue("ZoneId"))
-            return Forbid();
-
-        var pdfBytes = Document.Create(container =>
-        {
-            container.Page(page =>
-            {
-                page.Size(PageSizes.A4);
-                page.Margin(30);
-                page.Header().Text($"MDMS Electricity Bill - {bill.Id}").FontSize(18).Bold();
-                page.Content().PaddingVertical(15).Column(col =>
-                {
-                    col.Spacing(6);
-                    col.Item().Text($"Customer: {bill.User?.Name ?? bill.UserId}");
-                    col.Item().Text($"Zone: {bill.Zone?.Name ?? bill.ZoneId}");
-                    col.Item().Text($"Meter ID: {bill.MeterId}");
-                    col.Item().Text($"Billing Month: {bill.BillingMonth}");
-                    col.Item().Text($"Due Date: {bill.DueDate:yyyy-MM-dd}");
-                    col.Item().Text($"Units Consumed: {bill.TotalUnits} kWh");
-                    col.Item().Text($"Energy Charge: INR {bill.EnergyCharge}");
-                    col.Item().Text($"Fixed Charge: INR {bill.FixedCharge}");
-                    col.Item().Text($"Tax: INR {bill.TaxAmount}");
-                    col.Item().Text($"Total Amount: INR {bill.Amount}").Bold().FontSize(14);
-                    col.Item().Text($"Status: {bill.Status}");
-                });
-                page.Footer().AlignCenter().Text($"Generated on {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC");
-            });
-        }).GeneratePdf();
-
-        return File(pdfBytes, "application/pdf", $"{bill.Id}.pdf");
+        var (pdfBytes, fileName) = await _reports.GenerateBillPdfAsync(User, id);
+        return File(pdfBytes, "application/pdf", fileName);
     }
 
     [HttpGet("{id}")]

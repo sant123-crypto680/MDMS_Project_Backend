@@ -55,6 +55,7 @@ builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<ISettingsService, SettingsService>();
 builder.Services.AddScoped<IUserStatsService, UserStatsService>();
 builder.Services.AddScoped<IAnalyticsService, AnalyticsService>();
+builder.Services.AddScoped<IReportPdfService, ReportPdfService>();
 
 // PHASE 2: Standardized RFC 7807 ProblemDetails error handling
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
@@ -174,6 +175,6 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
-app.MapGet("/", () => "Backend Application is Running");
+app.MapGet("/", () => "Backend Application is Running").AllowAnonymous();
 
 app.Run();
