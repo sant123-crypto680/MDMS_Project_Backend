@@ -1,10 +1,10 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MDMS_PRoject_Backend.Authorization;
 using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
@@ -14,10 +14,12 @@ namespace MDMS_PRoject_Backend.Controllers;
 public class NotificationsController : ControllerBase
 {
     private readonly ApplicationDbContext _context;
+    private readonly INotificationService _notifications;
 
-    public NotificationsController(ApplicationDbContext context)
+    public NotificationsController(ApplicationDbContext context, INotificationService notifications)
     {
         _context = context;
+        _notifications = notifications;
     }
 
     [HttpGet]
@@ -26,28 +28,26 @@ public class NotificationsController : ControllerBase
         [FromQuery] bool? isRead,
         [FromQuery] string? type)
     {
-        var query = _context.Notifications.AsQueryable();
+        var (items, unreadCount) = await _notifications.GetNotificationsAsync(User, userId, isRead, type);
+        Response.Headers["X-Unread-Count"] = unreadCount.ToString();
+        return Ok(items);
+    }
 
-        // Non-enterprise callers can only read their own notifications
-        if (!User.IsEnterprise())
-        {
-            userId = User.GetUserId();
-        }
+    // GET /api/Notifications/inbox?isRead=&type=&page=1&pageSize=10
+    [HttpGet("inbox")]
+    public async Task<IActionResult> GetInbox(
+        [FromQuery] bool? isRead,
+        [FromQuery] string? type,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10)
+    {
+        return Ok(await _notifications.GetInboxAsync(User, isRead, type, page, pageSize));
+    }
 
-        if (!string.IsNullOrEmpty(userId))
-        {
-            query = query.Where(n => n.UserId == userId);
-        }
-        if (isRead.HasValue)
-        {
-            query = query.Where(n => n.IsRead == isRead.Value);
-        }
-        if (!string.IsNullOrEmpty(type))
-        {
-            query = query.Where(n => n.Type.ToLower() == type.ToLower());
-        }
-
-        return await query.OrderByDescending(n => n.CreatedAt).ToListAsync();
+    [HttpGet("unread-count")]
+    public async Task<IActionResult> GetUnreadCount()
+    {
+        return Ok(new { unreadCount = await _notifications.GetUnreadCountAsync(User) });
     }
 
     [HttpGet("{id}")]
@@ -70,54 +70,18 @@ public class NotificationsController : ControllerBase
         return CreatedAtAction(nameof(GetNotification), new { id = notification.Id }, notification);
     }
 
-    [Authorize(Roles = "zone_admin,enterprise")]
-    [HttpPut("{id}")]
-    public async Task<IActionResult> UpdateNotification(string id, Notification notification)
-    {
-        if (id != notification.Id) return BadRequest("ID mismatch");
-
-        _context.Entry(notification).State = EntityState.Modified;
-        try
-        {
-            await _context.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!_context.Notifications.Any(e => e.Id == id)) return NotFound();
-            throw;
-        }
-
-        return NoContent();
-    }
-
     [HttpPatch("{id}/read")]
     public async Task<IActionResult> MarkAsRead(string id)
     {
-        var notification = await _context.Notifications.FindAsync(id);
-        if (notification == null) return NotFound();
-        if (!User.IsEnterprise() && notification.UserId != User.GetUserId())
-            return Forbid();
-
-        notification.IsRead = true;
-        await _context.SaveChangesAsync();
+        await _notifications.MarkAsReadAsync(User, id);
         return NoContent();
     }
 
-    // PHASE 2: POST /api/Notifications/read-all - Marks all unread notifications for the logged-in user as read
     [HttpPost("read-all")]
     public async Task<IActionResult> MarkAllAsRead()
     {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var unread = await _context.Notifications
-            .Where(n => n.UserId == userId && !n.IsRead)
-            .ToListAsync();
-
-        foreach (var n in unread)
-        {
-            n.IsRead = true;
-        }
-        await _context.SaveChangesAsync();
-        return Ok(new { markedRead = unread.Count });
+        var count = await _notifications.MarkAllAsReadAsync(User);
+        return Ok(new { markedRead = count });
     }
 
     [HttpDelete("{id}")]

@@ -15,6 +15,8 @@ public class User
     public string Status { get; set; } = "Active"; // Active, Deactivated, Pending
     public int MeterCount { get; set; } = 0;
     public string? NotificationPrefs { get; set; } // JSON string: { "email": true, "sms": false }
+    public string PreferredLanguage { get; set; } = "en"; // Extra: user UI language preference
+    public string Theme { get; set; } = "dark";             // Extra: user UI theme preference
     public DateTime JoinedOn { get; set; } = DateTime.UtcNow;
     public DateTime? DeactivatedOn { get; set; }
     public string? AvatarUrl { get; set; }

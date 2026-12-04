@@ -6,6 +6,7 @@ using MDMS_PRoject_Backend.Authorization;
 using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
 using MDMS_PRoject_Backend.Models.Common;
+using MDMS_PRoject_Backend.Utils;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 
@@ -23,9 +24,7 @@ public class BillsController : ControllerBase
         _context = context;
     }
 
-    // GET /api/Bills?userId=&meterId=&zoneId=&billingMonth=&status=&sortBy=date_desc&page=1&pageSize=10
-    // If ?page is omitted → returns full list (backward compatible).
-    // If ?page is provided → returns PagedResult<Bill>.
+    // GET /api/Bills?userId=&meterId=&zoneId=&billingMonth=&status=&search=&minAmount=&maxAmount=&dueFrom=&dueTo=&sortBy=date_desc&page=1&pageSize=10
     [HttpGet]
     public async Task<IActionResult> GetBills(
         [FromQuery] string? userId,
@@ -33,6 +32,11 @@ public class BillsController : ControllerBase
         [FromQuery] string? zoneId,
         [FromQuery] string? billingMonth,
         [FromQuery] string? status,
+        [FromQuery] string? search,
+        [FromQuery] decimal? minAmount,
+        [FromQuery] decimal? maxAmount,
+        [FromQuery] DateTime? dueFrom,
+        [FromQuery] DateTime? dueTo,
         [FromQuery] string? sortBy = "date_desc",
         [FromQuery] int? page = null,
         [FromQuery] int pageSize = 10)
@@ -57,25 +61,32 @@ public class BillsController : ControllerBase
         if (!string.IsNullOrEmpty(zoneId))        query = query.Where(b => b.ZoneId == zoneId);
         if (!string.IsNullOrEmpty(billingMonth))  query = query.Where(b => b.BillingMonth == billingMonth);
         if (!string.IsNullOrEmpty(status))        query = query.Where(b => b.Status.ToLower() == status.ToLower());
+        if (minAmount.HasValue)                   query = query.Where(b => b.Amount >= minAmount.Value);
+        if (maxAmount.HasValue)                   query = query.Where(b => b.Amount <= maxAmount.Value);
+        if (dueFrom.HasValue)                     query = query.Where(b => b.DueDate >= dueFrom.Value);
+        if (dueTo.HasValue)                       query = query.Where(b => b.DueDate <= dueTo.Value);
+        if (!string.IsNullOrEmpty(search))
+        {
+            var s = search.ToLower();
+            query = query.Where(b =>
+                b.Id.ToLower().Contains(s) ||
+                b.MeterId.ToLower().Contains(s) ||
+                (b.User != null && b.User.Name.ToLower().Contains(s)));
+        }
 
-        // ── Sorting ──
+        // ── Allow-listed Sorting ──
         query = sortBy switch
         {
             "date_asc"    => query.OrderBy(b => b.BillingMonth),
             "amount_desc" => query.OrderByDescending(b => b.Amount),
             "amount_asc"  => query.OrderBy(b => b.Amount),
-            _             => query.OrderByDescending(b => b.BillingMonth)   // date_desc (default)
+            "due_asc"     => query.OrderBy(b => b.DueDate),
+            "due_desc"    => query.OrderByDescending(b => b.DueDate),
+            _             => query.OrderByDescending(b => b.BillingMonth)
         };
 
-        // ── Pagination (dual-mode) ──
         if (page.HasValue)
-        {
-            int pg   = Math.Max(1, page.Value);
-            int size = Math.Clamp(pageSize, 1, 100);
-            int total = await query.CountAsync();
-            var items = await query.Skip((pg - 1) * size).Take(size).ToListAsync();
-            return Ok(new PagedResult<Bill> { Page = pg, PageSize = size, TotalCount = total, Items = items });
-        }
+            return Ok(await query.ToPagedResultAsync(page.Value, pageSize));
 
         return Ok(await query.ToListAsync());
     }

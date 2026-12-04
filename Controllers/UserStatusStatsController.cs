@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
@@ -12,29 +13,21 @@ namespace MDMS_PRoject_Backend.Controllers;
 public class UserStatusStatsController : ControllerBase
 {
     private readonly ApplicationDbContext _context;
+    private readonly IUserStatsService _stats;
 
-    public UserStatusStatsController(ApplicationDbContext context)
+    public UserStatusStatsController(ApplicationDbContext context, IUserStatsService stats)
     {
         _context = context;
+        _stats = stats;
     }
 
+    // Dynamically computes active vs. deactivated counts from Users.JoinedOn and Users.DeactivatedOn
     [HttpGet]
     public async Task<ActionResult<IEnumerable<UserStatusStats>>> GetUserStatusStats(
         [FromQuery] int? year,
         [FromQuery] string? group)
     {
-        var query = _context.UserStatusStats.AsQueryable();
-
-        if (year.HasValue)
-        {
-            query = query.Where(s => s.Year == year.Value);
-        }
-        if (!string.IsNullOrEmpty(group))
-        {
-            query = query.Where(s => s.Group.ToLower() == group.ToLower());
-        }
-
-        return await query.OrderBy(s => s.Year).ToListAsync();
+        return Ok(await _stats.GetDynamicUserStatusStatsAsync(year, group));
     }
 
     [HttpGet("{id}")]

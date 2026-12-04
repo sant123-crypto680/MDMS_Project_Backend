@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using MDMS_PRoject_Backend.Authorization;
 using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
-using MDMS_PRoject_Backend.Models.Common;
+using MDMS_PRoject_Backend.Utils;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
@@ -53,15 +53,8 @@ public class MeterReadingsController : ControllerBase
 
         query = query.OrderByDescending(r => r.Timestamp);
 
-        // ── Pagination (dual-mode, default pageSize=24 for hourly data) ──
         if (page.HasValue)
-        {
-            int pg   = Math.Max(1, page.Value);
-            int size = Math.Clamp(pageSize, 1, 200);
-            int total = await query.CountAsync();
-            var items = await query.Skip((pg - 1) * size).Take(size).ToListAsync();
-            return Ok(new PagedResult<MeterReading> { Page = pg, PageSize = size, TotalCount = total, Items = items });
-        }
+            return Ok(await query.ToPagedResultAsync(page.Value, pageSize, maxPageSize: 200));
 
         return Ok(await query.ToListAsync());
     }

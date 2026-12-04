@@ -6,6 +6,7 @@ using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
 using MDMS_PRoject_Backend.Models.Common;
 using MDMS_PRoject_Backend.Services;
+using MDMS_PRoject_Backend.Utils;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
@@ -30,6 +31,7 @@ public class AlertsController : ControllerBase
         [FromQuery] string? severity,
         [FromQuery] string? status,
         [FromQuery] string? search,
+        [FromQuery] string? sortBy = "date_desc",
         [FromQuery] int? page = null,
         [FromQuery] int pageSize = 15)
     {
@@ -58,18 +60,31 @@ public class AlertsController : ControllerBase
             query = query.Where(a => a.Message.ToLower().Contains(s) || a.Type.ToLower().Contains(s));
         }
 
-        query = query.OrderByDescending(a => a.CreatedAt);
+        query = sortBy switch
+        {
+            "date_asc"     => query.OrderBy(a => a.CreatedAt),
+            "severity_asc" => query.OrderBy(a => a.Severity),
+            _              => query.OrderByDescending(a => a.CreatedAt)
+        };
 
         if (page.HasValue)
-        {
-            int pg = Math.Max(1, page.Value);
-            int size = Math.Clamp(pageSize, 1, 100);
-            int total = await query.CountAsync();
-            var items = await query.Skip((pg - 1) * size).Take(size).ToListAsync();
-            return Ok(new PagedResult<Alert> { Page = pg, PageSize = size, TotalCount = total, Items = items });
-        }
+            return Ok(await query.ToPagedResultAsync(page.Value, pageSize));
 
         return Ok(await query.ToListAsync());
+    }
+
+    [Authorize(Roles = "zone_admin,enterprise")]
+    [HttpPatch("{id}/status")]
+    public async Task<IActionResult> UpdateAlertStatus(string id, [FromBody] StatusUpdateRequest request)
+    {
+        var alert = await _context.Alerts.FindAsync(id);
+        if (alert == null) return NotFound();
+        if (!User.CanAccessZone(alert.ZoneId)) return Forbid();
+
+        alert.Status = request.Status;
+        await _context.SaveChangesAsync();
+        await _audit.LogAsync(User, $"Alert {request.Status}", $"Alert {alert.Id}");
+        return Ok(new { alert.Id, alert.Status });
     }
 
     [HttpGet("{id}")]

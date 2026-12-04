@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
-using MDMS_PRoject_Backend.Models.Common;
+using MDMS_PRoject_Backend.Utils;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
@@ -19,32 +19,47 @@ public class AuditLogsController : ControllerBase
         _context = context;
     }
 
-    // GET /api/AuditLogs?userId=&action=&status=&page=1&pageSize=15
+    // GET /api/AuditLogs?userId=&action=&resource=&status=&search=&from=&to=&sortBy=date_desc&page=1&pageSize=15
     [HttpGet]
     public async Task<IActionResult> GetAuditLogs(
         [FromQuery] string? userId,
         [FromQuery] string? action,
+        [FromQuery] string? resource,
         [FromQuery] string? status,
+        [FromQuery] string? search,
+        [FromQuery] DateTime? from,
+        [FromQuery] DateTime? to,
+        [FromQuery] string? sortBy = "date_desc",
         [FromQuery] int? page = null,
         [FromQuery] int pageSize = 15)
     {
         var query = _context.AuditLogs.AsQueryable();
 
-        if (!string.IsNullOrEmpty(userId)) query = query.Where(a => a.UserId == userId);
-        if (!string.IsNullOrEmpty(action)) query = query.Where(a => a.Action.ToLower().Contains(action.ToLower()));
-        if (!string.IsNullOrEmpty(status)) query = query.Where(a => a.Status.ToLower() == status.ToLower());
-
-        query = query.OrderByDescending(a => a.Timestamp);
-
-        // ── Pagination (dual-mode, default pageSize=15 for audit trail) ──
-        if (page.HasValue)
+        if (!string.IsNullOrEmpty(userId))   query = query.Where(a => a.UserId == userId);
+        if (!string.IsNullOrEmpty(action))   query = query.Where(a => a.Action.ToLower().Contains(action.ToLower()));
+        if (!string.IsNullOrEmpty(resource)) query = query.Where(a => a.Resource != null && a.Resource.ToLower().Contains(resource.ToLower()));
+        if (!string.IsNullOrEmpty(status))   query = query.Where(a => a.Status.ToLower() == status.ToLower());
+        if (from.HasValue)                   query = query.Where(a => a.Timestamp >= from.Value);
+        if (to.HasValue)                     query = query.Where(a => a.Timestamp <= to.Value);
+        if (!string.IsNullOrEmpty(search))
         {
-            int pg   = Math.Max(1, page.Value);
-            int size = Math.Clamp(pageSize, 1, 100);
-            int total = await query.CountAsync();
-            var items = await query.Skip((pg - 1) * size).Take(size).ToListAsync();
-            return Ok(new PagedResult<AuditLog> { Page = pg, PageSize = size, TotalCount = total, Items = items });
+            var s = search.ToLower();
+            query = query.Where(a =>
+                a.Action.ToLower().Contains(s) ||
+                (a.UserName != null && a.UserName.ToLower().Contains(s)) ||
+                (a.Resource != null && a.Resource.ToLower().Contains(s)));
         }
+
+        query = sortBy switch
+        {
+            "date_asc"   => query.OrderBy(a => a.Timestamp),
+            "action_asc" => query.OrderBy(a => a.Action),
+            "user_asc"   => query.OrderBy(a => a.UserName),
+            _            => query.OrderByDescending(a => a.Timestamp)
+        };
+
+        if (page.HasValue)
+            return Ok(await query.ToPagedResultAsync(page.Value, pageSize));
 
         return Ok(await query.ToListAsync());
     }

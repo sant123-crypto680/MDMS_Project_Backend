@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using MDMS_PRoject_Backend.Data;
+using MDMS_PRoject_Backend.Middleware;
 using MDMS_PRoject_Backend.Services;
 using QuestPDF.Infrastructure;
 using Scalar.AspNetCore;
@@ -46,6 +47,17 @@ builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<AuditService>();
 // PHASE 2: Register EmailService (SMTP + local DevMailbox fallback)
 builder.Services.AddScoped<IEmailService, EmailService>();
+// PHASE 2: Register Application Services (Business Logic Layer)
+builder.Services.AddScoped<IZoneService, ZoneService>();
+builder.Services.AddScoped<IUserManagementService, UserManagementService>();
+builder.Services.AddScoped<IMeterService, MeterService>();
+builder.Services.AddScoped<INotificationService, NotificationService>();
+builder.Services.AddScoped<ISettingsService, SettingsService>();
+builder.Services.AddScoped<IUserStatsService, UserStatsService>();
+
+// PHASE 2: Standardized RFC 7807 ProblemDetails error handling
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddProblemDetails();
 
 // Configure JWT Bearer Authentication (runs on every request to validate Access Token)
 var jwtSection = builder.Configuration.GetSection("Jwt");
@@ -105,6 +117,8 @@ builder.Services.AddAuthorization(options =>
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
+
+app.UseExceptionHandler();
 
 // Configure the HTTP request pipeline.
 // Allow anonymous access to OpenAPI JSON so Swagger UI and Scalar UI can load /openapi/v1.json without a token
