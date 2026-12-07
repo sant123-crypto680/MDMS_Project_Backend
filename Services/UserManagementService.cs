@@ -12,17 +12,21 @@ namespace MDMS_PRoject_Backend.Services;
 
 public interface IUserManagementService
 {
+    Task<List<UserSummaryDto>> GetDemoUsersAsync();
     Task<object> GetUsersAsync(ClaimsPrincipal caller, string? role, string? zoneId, string? status, string? search, string? sortBy, int? page, int pageSize);
-    Task<User> GetUserByIdAsync(ClaimsPrincipal caller, string id);
-    Task<User> CreateUserAsync(ClaimsPrincipal caller, CreateUserRequest request, bool forceCustomerRole = false);
-    Task UpdateUserAsync(ClaimsPrincipal caller, string id, UpdateUserRequest request);
-    Task<object> UpdateStatusAsync(ClaimsPrincipal caller, string id, string status);
+    Task<UserSummaryDto> GetUserByIdAsync(ClaimsPrincipal caller, string id);
+    Task<UserSummaryDto> CreateUserAsync(ClaimsPrincipal caller, CreateUserRequest request, bool forceCustomerRole = false);
+    Task UpdateUserAsync(ClaimsPrincipal caller, string id, UpdateUserRequest request, string? requiredRole = null);
+    Task<object> UpdateStatusAsync(ClaimsPrincipal caller, string id, string status, string? requiredRole = null);
     Task<object> BulkDeactivateAsync(ClaimsPrincipal caller, List<string> ids, string? requiredRole = null);
     Task DeleteUserAsync(ClaimsPrincipal caller, string id);
 }
 
 public class UserManagementService : IUserManagementService
 {
+    private static readonly string[] AllowedRoles = ["enterprise", "zone_admin", "end_user"];
+    private static readonly string[] AllowedStatuses = ["Active", "Deactivated", "Pending"];
+
     private readonly ApplicationDbContext _context;
     private readonly AuditService _audit;
     private readonly TokenService _tokenService;
@@ -40,6 +44,21 @@ public class UserManagementService : IUserManagementService
         _emailService = emailService;
     }
 
+    /// <summary>Returns the three fixed demo accounts across Enterprise, Zone Admin, and End-User roles.</summary>
+    public async Task<List<UserSummaryDto>> GetDemoUsersAsync()
+    {
+        var ids = new[] { "USR-001", "USR-002", "USR-006" };
+        var users = await _context.Users
+            .AsNoTracking()
+            .Include(u => u.Zone)
+            .Where(u => ids.Contains(u.Id))
+            .OrderBy(u => u.Id)
+            .ToListAsync();
+
+        return users.Select(u => u.ToDto()).ToList();
+    }
+
+    /// <summary>Searches, filters, sorts, and paginates users strictly within caller role and zone scope.</summary>
     public async Task<object> GetUsersAsync(
         ClaimsPrincipal caller,
         string? role,
@@ -50,7 +69,7 @@ public class UserManagementService : IUserManagementService
         int? page,
         int pageSize)
     {
-        var query = _context.Users.Include(u => u.Zone).AsQueryable();
+        var query = _context.Users.AsNoTracking().Include(u => u.Zone).AsQueryable();
 
         if (caller.IsZoneAdmin())
         {
@@ -79,33 +98,57 @@ public class UserManagementService : IUserManagementService
             "joined_desc" => query.OrderByDescending(u => u.JoinedOn),
             "joined_asc"  => query.OrderBy(u => u.JoinedOn),
             "status_asc"  => query.OrderBy(u => u.Status),
+            "role_asc"    => query.OrderBy(u => u.Role),
+            "zone_asc"    => query.OrderBy(u => u.ZoneName),
             _             => query.OrderBy(u => u.Name)
         };
 
-        if (page.HasValue)
-            return await query.ToPagedResultAsync(page.Value, pageSize);
+        var dtoQuery = query.Select(u => new UserSummaryDto
+        {
+            Id = u.Id,
+            Role = u.Role,
+            ZoneId = u.ZoneId,
+            ZoneName = u.ZoneName ?? (u.Zone != null ? u.Zone.Name : null),
+            Name = u.Name,
+            Email = u.Email,
+            Phone = u.Phone,
+            Address = u.Address,
+            Status = u.Status,
+            MeterCount = u.MeterCount,
+            NotificationPrefs = u.NotificationPrefs,
+            PreferredLanguage = u.PreferredLanguage,
+            Theme = u.Theme,
+            JoinedOn = u.JoinedOn,
+            DeactivatedOn = u.DeactivatedOn,
+            AvatarUrl = u.AvatarUrl
+        });
 
-        return await query.ToListAsync();
+        if (page.HasValue)
+            return await dtoQuery.ToPagedResultAsync(page.Value, pageSize);
+
+        return await dtoQuery.ToListAsync();
     }
 
-    public async Task<User> GetUserByIdAsync(ClaimsPrincipal caller, string id)
+    /// <summary>Returns a user profile DTO after verifying self, zone, or enterprise access.</summary>
+    public async Task<UserSummaryDto> GetUserByIdAsync(ClaimsPrincipal caller, string id)
     {
         if (caller.IsEndUser() && caller.GetUserId() != id)
             throw new ForbiddenException("You can only view your own profile.");
 
         var user = await _context.Users
+            .AsNoTracking()
             .Include(u => u.Zone)
-            .Include(u => u.Meters)
             .FirstOrDefaultAsync(u => u.Id == id)
             ?? throw new NotFoundException($"User '{id}' not found.");
 
         if (!caller.CanAccessUser(user.Id, user.ZoneId))
             throw new ForbiddenException("You cannot view users outside your assigned zone.");
 
-        return user;
+        return user.ToDto();
     }
 
-    public async Task<User> CreateUserAsync(ClaimsPrincipal caller, CreateUserRequest request, bool forceCustomerRole = false)
+    /// <summary>Provisions a user with unique email check, role/zone guard (blocking Enterprise customer creation), and setup link email.</summary>
+    public async Task<UserSummaryDto> CreateUserAsync(ClaimsPrincipal caller, CreateUserRequest request, bool forceCustomerRole = false)
     {
         if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Email))
             throw new BusinessRuleException("Name and Email are required.");
@@ -115,6 +158,8 @@ public class UserManagementService : IUserManagementService
             throw new ConflictException($"Email '{request.Email}' is already registered.");
 
         var targetRole = forceCustomerRole ? "end_user" : (string.IsNullOrWhiteSpace(request.Role) ? "end_user" : request.Role.Trim().ToLower());
+        if (!AllowedRoles.Contains(targetRole))
+            throw new BusinessRuleException("Invalid role. Allowed roles: enterprise, zone_admin, end_user.");
 
         if (caller.IsEnterprise() && targetRole == "end_user")
             throw new ForbiddenException("Enterprise Admins cannot create customers. Only Zone Admins can create customers.");
@@ -159,13 +204,14 @@ public class UserManagementService : IUserManagementService
         var (_, setupLink) = await _tokenService.CreateActionTokenAsync(_context, user.Id, "setup", expiryMinutes: 1440);
         await _emailService.SendAccountSetupEmailAsync(user.Email, user.Name, user.Role, user.ZoneName, setupLink);
 
-        await _audit.LogAsync(caller, "Created user", $"User {user.Id} ({user.Email})");
+        await _audit.LogAsync(caller, "Created user", $"User {user.Id} ({user.Role})");
         await tx.CommitAsync();
 
-        return user;
+        return user.ToDto();
     }
 
-    public async Task UpdateUserAsync(ClaimsPrincipal caller, string id, UpdateUserRequest request)
+    /// <summary>Updates permitted user fields after checking unique email and role-scoped edit authority.</summary>
+    public async Task UpdateUserAsync(ClaimsPrincipal caller, string id, UpdateUserRequest request, string? requiredRole = null)
     {
         if (!string.IsNullOrEmpty(request.Id) && id != request.Id)
             throw new BusinessRuleException("ID mismatch.");
@@ -173,8 +219,11 @@ public class UserManagementService : IUserManagementService
         var user = await _context.Users.FindAsync(id)
             ?? throw new NotFoundException($"User '{id}' not found.");
 
-        if (!caller.CanAccessUser(user.Id, user.ZoneId))
-            throw new ForbiddenException("You cannot edit users outside your assigned zone.");
+        if (!string.IsNullOrEmpty(requiredRole) && !user.Role.Equals(requiredRole, StringComparison.OrdinalIgnoreCase))
+            throw new BusinessRuleException($"Target record '{id}' is not a {requiredRole}.");
+
+        if (!caller.CanManageUserAccount(user.Role, user.ZoneId))
+            throw new ForbiddenException("You do not have permission to edit this user.");
 
         if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Email))
             throw new BusinessRuleException("Name and Email are required.");
@@ -195,7 +244,13 @@ public class UserManagementService : IUserManagementService
 
         if (caller.IsEnterprise())
         {
-            if (!string.IsNullOrWhiteSpace(request.Role)) user.Role = request.Role.Trim().ToLower();
+            if (!string.IsNullOrWhiteSpace(request.Role))
+            {
+                var nextRole = request.Role.Trim().ToLower();
+                if (!AllowedRoles.Contains(nextRole))
+                    throw new BusinessRuleException("Invalid role.");
+                user.Role = nextRole;
+            }
             if (request.ZoneId != null)
             {
                 var zone = await _context.Zones.FindAsync(request.ZoneId)
@@ -205,8 +260,9 @@ public class UserManagementService : IUserManagementService
             }
             if (!string.IsNullOrWhiteSpace(request.Status))
             {
-                user.Status = request.Status;
-                user.DeactivatedOn = request.Status.Equals("Deactivated", StringComparison.OrdinalIgnoreCase) ? DateTime.UtcNow : null;
+                var nextStatus = NormalizeAllowedStatus(request.Status);
+                user.Status = nextStatus;
+                user.DeactivatedOn = nextStatus == "Deactivated" ? DateTime.UtcNow : null;
             }
         }
 
@@ -214,16 +270,22 @@ public class UserManagementService : IUserManagementService
         await _audit.LogAsync(caller, "Updated user", $"User {user.Id}");
     }
 
-    public async Task<object> UpdateStatusAsync(ClaimsPrincipal caller, string id, string status)
+    /// <summary>Updates Active/Deactivated/Pending status and revokes refresh tokens when deactivated.</summary>
+    public async Task<object> UpdateStatusAsync(ClaimsPrincipal caller, string id, string status, string? requiredRole = null)
     {
+        var normalizedStatus = NormalizeAllowedStatus(status);
+
         var user = await _context.Users.FindAsync(id)
             ?? throw new NotFoundException($"User '{id}' not found.");
 
-        if (!caller.CanAccessUser(user.Id, user.ZoneId))
-            throw new ForbiddenException("You cannot change status for users outside your assigned zone.");
+        if (!string.IsNullOrEmpty(requiredRole) && !user.Role.Equals(requiredRole, StringComparison.OrdinalIgnoreCase))
+            throw new BusinessRuleException($"Target record '{id}' is not a {requiredRole}.");
 
-        user.Status = status;
-        user.DeactivatedOn = status.Equals("Deactivated", StringComparison.OrdinalIgnoreCase) ? DateTime.UtcNow : null;
+        if (!caller.CanManageUserAccount(user.Role, user.ZoneId))
+            throw new ForbiddenException("You do not have permission to change this account's status.");
+
+        user.Status = normalizedStatus;
+        user.DeactivatedOn = normalizedStatus == "Deactivated" ? DateTime.UtcNow : null;
 
         if (user.DeactivatedOn.HasValue)
         {
@@ -234,10 +296,11 @@ public class UserManagementService : IUserManagementService
         }
 
         await _context.SaveChangesAsync();
-        await _audit.LogAsync(caller, $"{status} user", $"User {user.Id}");
+        await _audit.LogAsync(caller, $"{normalizedStatus} user", $"User {user.Id}");
         return new { user.Id, user.Status };
     }
 
+    /// <summary>Transactionally deactivates multiple permitted accounts, revokes tokens, and returns per-ID outcomes.</summary>
     public async Task<object> BulkDeactivateAsync(ClaimsPrincipal caller, List<string> ids, string? requiredRole = null)
     {
         if (ids == null || ids.Count == 0)
@@ -262,15 +325,23 @@ public class UserManagementService : IUserManagementService
                 failed.Add(new { id = requestedId, reason = $"Not a {requiredRole}" });
                 continue;
             }
-            if (!caller.CanAccessUser(u.Id, u.ZoneId))
+            if (!caller.CanManageUserAccount(u.Role, u.ZoneId))
             {
-                failed.Add(new { id = requestedId, reason = "Outside your assigned zone" });
+                failed.Add(new { id = requestedId, reason = "Not permitted for your role/zone scope" });
                 continue;
             }
 
             u.Status = "Deactivated";
             u.DeactivatedOn = DateTime.UtcNow;
             succeeded.Add(u.Id);
+        }
+
+        if (succeeded.Count > 0)
+        {
+            var activeTokens = await _context.RefreshTokens
+                .Where(rt => succeeded.Contains(rt.UserId) && rt.RevokedAt == null)
+                .ToListAsync();
+            foreach (var rt in activeTokens) rt.RevokedAt = DateTime.UtcNow;
         }
 
         await _context.SaveChangesAsync();
@@ -285,13 +356,23 @@ public class UserManagementService : IUserManagementService
         };
     }
 
+    /// <summary>Hard-deletes a user that has no linked meters and writes an audit record.</summary>
     public async Task DeleteUserAsync(ClaimsPrincipal caller, string id)
     {
         var user = await _context.Users.FindAsync(id)
             ?? throw new NotFoundException($"User '{id}' not found.");
 
+        if (await _context.Meters.AnyAsync(m => m.OwnerId == id))
+            throw new ConflictException("Cannot hard-delete a customer with assigned meters. Deactivate the account instead.");
+
         _context.Users.Remove(user);
         await _context.SaveChangesAsync();
         await _audit.LogAsync(caller, "Deleted user", $"User {user.Id}");
+    }
+
+    private static string NormalizeAllowedStatus(string status)
+    {
+        var match = AllowedStatuses.FirstOrDefault(s => s.Equals(status?.Trim(), StringComparison.OrdinalIgnoreCase));
+        return match ?? throw new BusinessRuleException("User status must be 'Active', 'Deactivated', or 'Pending'.");
     }
 }

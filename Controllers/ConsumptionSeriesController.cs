@@ -1,88 +1,76 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Data;
-using MDMS_PRoject_Backend.Models;
+using MDMS_PRoject_Backend.Models.DTOs;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
+/// <summary>
+/// Provides access to seeded/stored comparative consumption series records within permitted user/zone scope.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class ConsumptionSeriesController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
+    private readonly ITariffService _tariffs;
 
-    public ConsumptionSeriesController(ApplicationDbContext context)
+    public ConsumptionSeriesController(ITariffService tariffs)
     {
-        _context = context;
+        _tariffs = tariffs;
     }
 
+    /// <summary>
+    /// Lists stored consumption series records filtered automatically to the caller's permitted scope.
+    /// </summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<ConsumptionSeries>>> GetConsumptionSeries(
+    public async Task<ActionResult<IEnumerable<ConsumptionSeriesDto>>> GetConsumptionSeries(
         [FromQuery] string? scope,
         [FromQuery] string? scopeId,
         [FromQuery] string? range)
     {
-        var query = _context.ConsumptionSeries.AsQueryable();
-
-        if (!string.IsNullOrEmpty(scope))
-        {
-            query = query.Where(c => c.Scope.ToLower() == scope.ToLower());
-        }
-        if (!string.IsNullOrEmpty(scopeId))
-        {
-            query = query.Where(c => c.ScopeId == scopeId);
-        }
-        if (!string.IsNullOrEmpty(range))
-        {
-            query = query.Where(c => c.Range.ToLower() == range.ToLower());
-        }
-
-        return await query.ToListAsync();
+        return Ok(await _tariffs.GetConsumptionSeriesAsync(User, scope, scopeId, range));
     }
 
+    /// <summary>
+    /// Returns a specific consumption series entry after checking user/zone/enterprise scope.
+    /// </summary>
     [HttpGet("{id}")]
-    public async Task<ActionResult<ConsumptionSeries>> GetConsumptionSeriesById(string id)
+    public async Task<ActionResult<ConsumptionSeriesDto>> GetConsumptionSeriesById(string id)
     {
-        var series = await _context.ConsumptionSeries.FindAsync(id);
-        if (series == null) return NotFound();
-        return series;
+        return Ok(await _tariffs.GetConsumptionSeriesByIdAsync(User, id));
     }
 
+    /// <summary>
+    /// Creates a new consumption series entry (Enterprise Admin only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpPost]
-    public async Task<ActionResult<ConsumptionSeries>> CreateConsumptionSeries(ConsumptionSeries series)
+    public async Task<ActionResult<ConsumptionSeriesDto>> CreateConsumptionSeries([FromBody] CreateConsumptionSeriesRequest request)
     {
-        _context.ConsumptionSeries.Add(series);
-        await _context.SaveChangesAsync();
-        return CreatedAtAction(nameof(GetConsumptionSeriesById), new { id = series.Id }, series);
+        var created = await _tariffs.CreateConsumptionSeriesAsync(User, request);
+        return CreatedAtAction(nameof(GetConsumptionSeriesById), new { id = created.Id }, created);
     }
 
+    /// <summary>
+    /// Updates an existing consumption series entry (Enterprise Admin only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpPut("{id}")]
-    public async Task<IActionResult> UpdateConsumptionSeries(string id, ConsumptionSeries series)
+    public async Task<IActionResult> UpdateConsumptionSeries(string id, [FromBody] CreateConsumptionSeriesRequest request)
     {
-        if (id != series.Id) return BadRequest("ID mismatch");
-
-        _context.Entry(series).State = EntityState.Modified;
-        try
-        {
-            await _context.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!_context.ConsumptionSeries.Any(e => e.Id == id)) return NotFound();
-            throw;
-        }
-
+        await _tariffs.UpdateConsumptionSeriesAsync(User, id, request);
         return NoContent();
     }
 
+    /// <summary>
+    /// Deletes a consumption series entry (Enterprise Admin only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteConsumptionSeries(string id)
     {
-        var series = await _context.ConsumptionSeries.FindAsync(id);
-        if (series == null) return NotFound();
-
-        _context.ConsumptionSeries.Remove(series);
-        await _context.SaveChangesAsync();
+        await _tariffs.DeleteConsumptionSeriesAsync(User, id);
         return NoContent();
     }
 }

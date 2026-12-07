@@ -1,29 +1,30 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Authorization;
-using MDMS_PRoject_Backend.Data;
-using MDMS_PRoject_Backend.Models;
+using MDMS_PRoject_Backend.Models.DTOs;
 using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
+/// <summary>
+/// Persisted per-user notifications inbox, header unread count, and Mark as Read workflows backed by PostgreSQL.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
 [Authorize]
 public class NotificationsController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
     private readonly INotificationService _notifications;
 
-    public NotificationsController(ApplicationDbContext context, INotificationService notifications)
+    public NotificationsController(INotificationService notifications)
     {
-        _context = context;
         _notifications = notifications;
     }
 
+    /// <summary>
+    /// Lists notifications for the authenticated user (or target user for Enterprise) and emits X-Unread-Count header.
+    /// </summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<Notification>>> GetNotifications(
+    public async Task<ActionResult<IEnumerable<NotificationDto>>> GetNotifications(
         [FromQuery] string? userId,
         [FromQuery] bool? isRead,
         [FromQuery] string? type)
@@ -33,7 +34,9 @@ public class NotificationsController : ControllerBase
         return Ok(items);
     }
 
-    // GET /api/Notifications/inbox?isRead=&type=&page=1&pageSize=10
+    /// <summary>
+    /// Returns a paginated notification inbox with unreadCount and All/Unread filtering for header bell dropdowns.
+    /// </summary>
     [HttpGet("inbox")]
     public async Task<IActionResult> GetInbox(
         [FromQuery] bool? isRead,
@@ -44,32 +47,38 @@ public class NotificationsController : ControllerBase
         return Ok(await _notifications.GetInboxAsync(User, isRead, type, page, pageSize));
     }
 
+    /// <summary>
+    /// Returns the total unread notification count for the authenticated user.
+    /// </summary>
     [HttpGet("unread-count")]
     public async Task<IActionResult> GetUnreadCount()
     {
         return Ok(new { unreadCount = await _notifications.GetUnreadCountAsync(User) });
     }
 
+    /// <summary>
+    /// Returns a specific notification DTO if it belongs to the caller (or Enterprise Admin).
+    /// </summary>
     [HttpGet("{id}")]
-    public async Task<ActionResult<Notification>> GetNotification(string id)
+    public async Task<ActionResult<NotificationDto>> GetNotification(string id)
     {
-        var notification = await _context.Notifications.FindAsync(id);
-        if (notification == null) return NotFound();
-        if (!User.IsEnterprise() && notification.UserId != User.GetUserId())
-            return Forbid();
-
-        return notification;
+        return Ok(await _notifications.GetNotificationByIdAsync(User, id));
     }
 
+    /// <summary>
+    /// Sends a persisted notification to a recipient user (Zone Admins restricted to recipients in their own zone).
+    /// </summary>
     [Authorize(Roles = "zone_admin,enterprise")]
     [HttpPost]
-    public async Task<ActionResult<Notification>> CreateNotification(Notification notification)
+    public async Task<ActionResult<NotificationDto>> CreateNotification([FromBody] CreateNotificationRequest request)
     {
-        _context.Notifications.Add(notification);
-        await _context.SaveChangesAsync();
-        return CreatedAtAction(nameof(GetNotification), new { id = notification.Id }, notification);
+        var created = await _notifications.CreateNotificationAsync(User, request);
+        return CreatedAtAction(nameof(GetNotification), new { id = created.Id }, created);
     }
 
+    /// <summary>
+    /// Marks a single notification as read in PostgreSQL after verifying ownership.
+    /// </summary>
     [HttpPatch("{id}/read")]
     public async Task<IActionResult> MarkAsRead(string id)
     {
@@ -77,6 +86,9 @@ public class NotificationsController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Marks all unread notifications for the authenticated user as read and returns the updated count.
+    /// </summary>
     [HttpPost("read-all")]
     public async Task<IActionResult> MarkAllAsRead()
     {
@@ -84,16 +96,13 @@ public class NotificationsController : ControllerBase
         return Ok(new { markedRead = count });
     }
 
+    /// <summary>
+    /// Deletes a notification after verifying caller ownership (or Enterprise Admin).
+    /// </summary>
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteNotification(string id)
     {
-        var notification = await _context.Notifications.FindAsync(id);
-        if (notification == null) return NotFound();
-        if (!User.IsEnterprise() && notification.UserId != User.GetUserId())
-            return Forbid();
-
-        _context.Notifications.Remove(notification);
-        await _context.SaveChangesAsync();
+        await _notifications.DeleteNotificationAsync(User, id);
         return NoContent();
     }
 }

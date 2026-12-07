@@ -26,13 +26,14 @@ public class GlobalExceptionHandler : IExceptionHandler
     {
         var (statusCode, title) = exception switch
         {
-            BusinessRuleException => (StatusCodes.Status400BadRequest, "Validation or Business Rule Error"),
-            ArgumentException     => (StatusCodes.Status400BadRequest, "Invalid Request"),
-            ForbiddenException    => (StatusCodes.Status403Forbidden, "Access Denied"),
-            NotFoundException     => (StatusCodes.Status404NotFound, "Resource Not Found"),
-            ConflictException     => (StatusCodes.Status409Conflict, "Resource Conflict"),
+            BusinessRuleException       => (StatusCodes.Status400BadRequest, "Validation or Business Rule Error"),
+            ArgumentException           => (StatusCodes.Status400BadRequest, "Invalid Request"),
+            UnauthorizedDomainException => (StatusCodes.Status401Unauthorized, "Unauthorized"),
+            ForbiddenException          => (StatusCodes.Status403Forbidden, "Access Denied"),
+            NotFoundException           => (StatusCodes.Status404NotFound, "Resource Not Found"),
+            ConflictException           => (StatusCodes.Status409Conflict, "Resource Conflict"),
             DbUpdateConcurrencyException => (StatusCodes.Status409Conflict, "Concurrency Conflict"),
-            _                     => (StatusCodes.Status500InternalServerError, "Server Error")
+            _                           => (StatusCodes.Status500InternalServerError, "Server Error")
         };
 
         if (statusCode >= 500)

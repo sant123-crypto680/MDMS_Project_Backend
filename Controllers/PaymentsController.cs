@@ -1,92 +1,77 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Data;
-using MDMS_PRoject_Backend.Models;
+using MDMS_PRoject_Backend.Models.DTOs;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
+/// <summary>
+/// Read-only Phase 2 payment history endpoints scoped by user/zone ownership, plus Enterprise maintenance endpoints.
+/// Payment gateway/settlement belongs to Phase 3.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class PaymentsController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
+    private readonly IBillingQueryService _billing;
 
-    public PaymentsController(ApplicationDbContext context)
+    public PaymentsController(IBillingQueryService billing)
     {
-        _context = context;
+        _billing = billing;
     }
 
+    /// <summary>
+    /// Lists payment records permitted for the caller (End-user: own payments; Zone Admin: own zone; Enterprise: all).
+    /// </summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<Payment>>> GetPayments(
+    public async Task<ActionResult<IEnumerable<PaymentDto>>> GetPayments(
         [FromQuery] string? userId,
         [FromQuery] string? billId,
         [FromQuery] string? status)
     {
-        var query = _context.Payments.Include(p => p.Bill).Include(p => p.User).AsQueryable();
-
-        if (!string.IsNullOrEmpty(userId))
-        {
-            query = query.Where(p => p.UserId == userId);
-        }
-        if (!string.IsNullOrEmpty(billId))
-        {
-            query = query.Where(p => p.BillId == billId);
-        }
-        if (!string.IsNullOrEmpty(status))
-        {
-            query = query.Where(p => p.Status.ToLower() == status.ToLower());
-        }
-
-        return await query.OrderByDescending(p => p.PaidOn).ToListAsync();
+        return Ok(await _billing.GetPaymentsAsync(User, userId, billId, status));
     }
 
+    /// <summary>
+    /// Retrieves a single payment DTO after verifying owner or zone scope.
+    /// </summary>
     [HttpGet("{id}")]
-    public async Task<ActionResult<Payment>> GetPayment(string id)
+    public async Task<ActionResult<PaymentDto>> GetPayment(string id)
     {
-        var payment = await _context.Payments
-            .Include(p => p.Bill)
-            .Include(p => p.User)
-            .FirstOrDefaultAsync(p => p.Id == id);
-
-        if (payment == null) return NotFound();
-        return payment;
+        return Ok(await _billing.GetPaymentByIdAsync(User, id));
     }
 
+    /// <summary>
+    /// Creates a payment record (Enterprise maintenance only; live settlement is Phase 3).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpPost]
-    public async Task<ActionResult<Payment>> CreatePayment(Payment payment)
+    public async Task<ActionResult<PaymentDto>> CreatePayment([FromBody] CreatePaymentRequest request)
     {
-        _context.Payments.Add(payment);
-        await _context.SaveChangesAsync();
-        return CreatedAtAction(nameof(GetPayment), new { id = payment.Id }, payment);
+        var created = await _billing.CreatePaymentAsync(User, request);
+        return CreatedAtAction(nameof(GetPayment), new { id = created.Id }, created);
     }
 
+    /// <summary>
+    /// Updates a payment record (Enterprise maintenance only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpPut("{id}")]
-    public async Task<IActionResult> UpdatePayment(string id, Payment payment)
+    public async Task<IActionResult> UpdatePayment(string id, [FromBody] CreatePaymentRequest request)
     {
-        if (id != payment.Id) return BadRequest("ID mismatch");
-
-        _context.Entry(payment).State = EntityState.Modified;
-        try
-        {
-            await _context.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!_context.Payments.Any(e => e.Id == id)) return NotFound();
-            throw;
-        }
-
+        await _billing.UpdatePaymentAsync(User, id, request);
         return NoContent();
     }
 
+    /// <summary>
+    /// Deletes a payment record (Enterprise maintenance only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeletePayment(string id)
     {
-        var payment = await _context.Payments.FindAsync(id);
-        if (payment == null) return NotFound();
-
-        _context.Payments.Remove(payment);
-        await _context.SaveChangesAsync();
+        await _billing.DeletePaymentAsync(User, id);
         return NoContent();
     }
 }

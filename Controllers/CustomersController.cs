@@ -7,8 +7,8 @@ using MDMS_PRoject_Backend.Services;
 namespace MDMS_PRoject_Backend.Controllers;
 
 /// <summary>
-/// Dedicated Customers endpoint (/api/Customers) backed by IUserManagementService.
-/// Zone Admins create/manage customers in their own zone; Enterprise views/edits/updates status only.
+/// Dedicated Customers endpoint (/api/Customers).
+/// Zone Admins create and manage customers strictly within their assigned zone; Enterprise views/manages status without Add Customer access.
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
@@ -22,6 +22,9 @@ public class CustomersController : ControllerBase
         _users = users;
     }
 
+    /// <summary>
+    /// Searches, filters, sorts, and paginates customer (end_user) accounts within caller zone scope.
+    /// </summary>
     [HttpGet]
     public async Task<IActionResult> GetCustomers(
         [FromQuery] string? zoneId,
@@ -35,6 +38,9 @@ public class CustomersController : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>
+    /// Returns a customer profile DTO by ID after verifying zone scope.
+    /// </summary>
     [HttpGet("{id}")]
     public async Task<IActionResult> GetCustomer(string id)
     {
@@ -42,7 +48,10 @@ public class CustomersController : ControllerBase
         return Ok(customer);
     }
 
-    // Only Zone Admin creates customers; Enterprise has no Add Customer permission
+    /// <summary>
+    /// Creates a new customer in the Zone Admin's assigned zone and sends an onboarding setup link email.
+    /// Blocked for Enterprise Admins per Phase 2 business rules.
+    /// </summary>
     [Authorize(Roles = "zone_admin")]
     [HttpPost]
     public async Task<IActionResult> CreateCustomer([FromBody] CreateUserRequest request)
@@ -51,20 +60,29 @@ public class CustomersController : ControllerBase
         return CreatedAtAction(nameof(GetCustomer), new { id = created.Id }, created);
     }
 
+    /// <summary>
+    /// Updates an existing customer's profile details within the caller's permitted zone scope.
+    /// </summary>
     [HttpPut("{id}")]
     public async Task<IActionResult> UpdateCustomer(string id, [FromBody] UpdateUserRequest request)
     {
-        await _users.UpdateUserAsync(User, id, request);
+        await _users.UpdateUserAsync(User, id, request, requiredRole: "end_user");
         return NoContent();
     }
 
+    /// <summary>
+    /// Activates or deactivates a customer account and revokes active refresh tokens upon deactivation.
+    /// </summary>
     [HttpPatch("{id}/status")]
     public async Task<IActionResult> UpdateCustomerStatus(string id, [FromBody] StatusUpdateRequest request)
     {
-        var result = await _users.UpdateStatusAsync(User, id, request.Status);
+        var result = await _users.UpdateStatusAsync(User, id, request.Status, requiredRole: "end_user");
         return Ok(result);
     }
 
+    /// <summary>
+    /// Bulk-deactivates multiple customers inside a transaction and returns per-ID success and failure details.
+    /// </summary>
     [HttpPost("bulk-deactivate")]
     public async Task<IActionResult> BulkDeactivateCustomers([FromBody] BulkIdsRequest request)
     {

@@ -1,24 +1,28 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Data;
-using MDMS_PRoject_Backend.Models;
-using MDMS_PRoject_Backend.Utils;
+using MDMS_PRoject_Backend.Models.DTOs;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
+/// <summary>
+/// Read-only audit trail API for Enterprise Administrators to inspect security and administrative activity.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles = "enterprise")] // Only Enterprise Admin can access audit logs
+[Authorize(Roles = "enterprise")]
 public class AuditLogsController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
+    private readonly AuditService _audit;
 
-    public AuditLogsController(ApplicationDbContext context)
+    public AuditLogsController(AuditService audit)
     {
-        _context = context;
+        _audit = audit;
     }
 
+    /// <summary>
+    /// Filters, searches, sorts, and paginates audit log entries across user, action, resource, status, and date range.
+    /// </summary>
     // GET /api/AuditLogs?userId=&action=&resource=&status=&search=&from=&to=&sortBy=date_desc&page=1&pageSize=15
     [HttpGet]
     public async Task<IActionResult> GetAuditLogs(
@@ -33,61 +37,15 @@ public class AuditLogsController : ControllerBase
         [FromQuery] int? page = null,
         [FromQuery] int pageSize = 15)
     {
-        var query = _context.AuditLogs.AsQueryable();
-
-        if (!string.IsNullOrEmpty(userId))   query = query.Where(a => a.UserId == userId);
-        if (!string.IsNullOrEmpty(action))   query = query.Where(a => a.Action.ToLower().Contains(action.ToLower()));
-        if (!string.IsNullOrEmpty(resource)) query = query.Where(a => a.Resource != null && a.Resource.ToLower().Contains(resource.ToLower()));
-        if (!string.IsNullOrEmpty(status))   query = query.Where(a => a.Status.ToLower() == status.ToLower());
-        if (from.HasValue)                   query = query.Where(a => a.Timestamp >= from.Value);
-        if (to.HasValue)                     query = query.Where(a => a.Timestamp <= to.Value);
-        if (!string.IsNullOrEmpty(search))
-        {
-            var s = search.ToLower();
-            query = query.Where(a =>
-                a.Action.ToLower().Contains(s) ||
-                (a.UserName != null && a.UserName.ToLower().Contains(s)) ||
-                (a.Resource != null && a.Resource.ToLower().Contains(s)));
-        }
-
-        query = sortBy switch
-        {
-            "date_asc"   => query.OrderBy(a => a.Timestamp),
-            "action_asc" => query.OrderBy(a => a.Action),
-            "user_asc"   => query.OrderBy(a => a.UserName),
-            _            => query.OrderByDescending(a => a.Timestamp)
-        };
-
-        if (page.HasValue)
-            return Ok(await query.ToPagedResultAsync(page.Value, pageSize));
-
-        return Ok(await query.ToListAsync());
+        return Ok(await _audit.GetAuditLogsAsync(userId, action, resource, status, search, from, to, sortBy, page, pageSize));
     }
 
+    /// <summary>
+    /// Retrieves a single audit log entry by ID (Enterprise Admin only).
+    /// </summary>
     [HttpGet("{id}")]
-    public async Task<ActionResult<AuditLog>> GetAuditLog(string id)
+    public async Task<ActionResult<AuditLogDto>> GetAuditLog(string id)
     {
-        var log = await _context.AuditLogs.FindAsync(id);
-        if (log == null) return NotFound();
-        return log;
-    }
-
-    [HttpPost]
-    public async Task<ActionResult<AuditLog>> CreateAuditLog(AuditLog log)
-    {
-        _context.AuditLogs.Add(log);
-        await _context.SaveChangesAsync();
-        return CreatedAtAction(nameof(GetAuditLog), new { id = log.Id }, log);
-    }
-
-    [HttpDelete("{id}")]
-    public async Task<IActionResult> DeleteAuditLog(string id)
-    {
-        var log = await _context.AuditLogs.FindAsync(id);
-        if (log == null) return NotFound();
-
-        _context.AuditLogs.Remove(log);
-        await _context.SaveChangesAsync();
-        return NoContent();
+        return Ok(await _audit.GetAuditLogByIdAsync(id));
     }
 }

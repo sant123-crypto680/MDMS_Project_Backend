@@ -1,100 +1,72 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Authorization;
-using MDMS_PRoject_Backend.Data;
-using MDMS_PRoject_Backend.Models;
+using MDMS_PRoject_Backend.Models.DTOs;
 using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
+/// <summary>
+/// Manages per-zone alert thresholds and notification defaults scoped strictly to the caller's assigned zone.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles = "zone_admin,enterprise")] // End users cannot view or modify zone settings
+[Authorize(Roles = "zone_admin,enterprise")]
 public class ZoneSettingsController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
-    private readonly AuditService _audit;
+    private readonly ISettingsService _settings;
 
-    public ZoneSettingsController(ApplicationDbContext context, AuditService audit)
+    public ZoneSettingsController(ISettingsService settings)
     {
-        _context = context;
-        _audit = audit;
+        _settings = settings;
     }
 
+    /// <summary>
+    /// Lists zone settings (Zone Admin sees only their assigned zone; Enterprise can filter by zoneId).
+    /// </summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<ZoneSettings>>> GetZoneSettings([FromQuery] string? zoneId)
+    public async Task<ActionResult<IEnumerable<ZoneSettingsDto>>> GetZoneSettings([FromQuery] string? zoneId)
     {
-        var query = _context.ZoneSettings.Include(s => s.Zone).AsQueryable();
-
-        if (User.IsZoneAdmin())
-            zoneId = User.GetZoneId();
-
-        if (!string.IsNullOrEmpty(zoneId))
-        {
-            query = query.Where(s => s.ZoneId == zoneId);
-        }
-        return await query.ToListAsync();
+        return Ok(await _settings.GetAllZoneSettingsAsync(User, zoneId));
     }
 
+    /// <summary>
+    /// Returns a specific ZoneSettings DTO after validating zone access.
+    /// </summary>
     [HttpGet("{id}")]
-    public async Task<ActionResult<ZoneSettings>> GetZoneSettingsById(string id)
+    public async Task<ActionResult<ZoneSettingsDto>> GetZoneSettingsById(string id)
     {
-        var settings = await _context.ZoneSettings.Include(s => s.Zone).FirstOrDefaultAsync(s => s.Id == id);
-        if (settings == null) return NotFound();
-        if (!User.CanAccessZone(settings.ZoneId))
-            return Forbid();
-
-        return settings;
+        return Ok(await _settings.GetZoneSettingsByIdAsync(User, id));
     }
 
+    /// <summary>
+    /// Creates a ZoneSettings configuration record (Enterprise Admin only).
+    /// </summary>
     [Authorize(Roles = "enterprise")]
     [HttpPost]
-    public async Task<ActionResult<ZoneSettings>> CreateZoneSettings(ZoneSettings settings)
+    public async Task<ActionResult<ZoneSettingsDto>> CreateZoneSettings([FromBody] ZoneSettingsDto request)
     {
-        _context.ZoneSettings.Add(settings);
-        await _context.SaveChangesAsync();
-        await _audit.LogAsync(User, "Created zone settings", $"ZoneSettings {settings.Id}");
-        return CreatedAtAction(nameof(GetZoneSettingsById), new { id = settings.Id }, settings);
+        var created = await _settings.CreateZoneSettingsAsync(User, request);
+        return CreatedAtAction(nameof(GetZoneSettingsById), new { id = created.Id }, created);
     }
 
+    /// <summary>
+    /// Updates zone thresholds and notification preferences within the caller's permitted zone and records an audit entry.
+    /// </summary>
     [HttpPut("{id}")]
-    public async Task<IActionResult> UpdateZoneSettings(string id, ZoneSettings settings)
+    public async Task<IActionResult> UpdateZoneSettings(string id, [FromBody] UpdateZoneSettingsRequest request)
     {
-        if (id != settings.Id) return BadRequest("ID mismatch");
-
-        var existing = await _context.ZoneSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Id == id);
-        if (existing == null) return NotFound();
-        if (!User.CanAccessZone(existing.ZoneId))
-            return Forbid();
-
-        if (User.IsZoneAdmin())
-            settings.ZoneId = existing.ZoneId;
-
-        _context.Entry(settings).State = EntityState.Modified;
-        try
-        {
-            await _context.SaveChangesAsync();
-            await _audit.LogAsync(User, "Updated zone settings", $"Zone {settings.ZoneId}");
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!_context.ZoneSettings.Any(e => e.Id == id)) return NotFound();
-            throw;
-        }
-
+        await _settings.UpdateZoneSettingsByIdAsync(User, id, request);
         return NoContent();
     }
 
+    /// <summary>
+    /// Deletes a ZoneSettings configuration record (Enterprise Admin only).
+    /// </summary>
     [Authorize(Roles = "enterprise")]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteZoneSettings(string id)
     {
-        var settings = await _context.ZoneSettings.FindAsync(id);
-        if (settings == null) return NotFound();
-
-        _context.ZoneSettings.Remove(settings);
-        await _context.SaveChangesAsync();
+        await _settings.DeleteZoneSettingsAsync(User, id);
         return NoContent();
     }
 }

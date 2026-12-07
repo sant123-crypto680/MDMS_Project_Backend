@@ -13,6 +13,7 @@ namespace MDMS_PRoject_Backend.Services;
 
 public interface IReportPdfService
 {
+    Task<object> GetConsumptionSummaryAsync(ClaimsPrincipal caller, string? zoneId, string? billingMonth);
     Task<(byte[] Bytes, string FileName)> GenerateBillPdfAsync(ClaimsPrincipal caller, string billId);
     Task<ReportPayload> GenerateZoneConsumptionReportAsync(ClaimsPrincipal caller, string? zoneId, DateTime? from, DateTime? to, List<string>? meterIds, string format);
     Task<ReportPayload> GenerateMeterReportAsync(ClaimsPrincipal caller, string meterId, DateTime? from, DateTime? to, string format);
@@ -38,6 +39,44 @@ public class ReportPdfService : IReportPdfService
         _context = context;
     }
 
+    /// <summary>Aggregates billed monthly consumption and revenue grouped by zone within caller scope.</summary>
+    public async Task<object> GetConsumptionSummaryAsync(ClaimsPrincipal caller, string? zoneId, string? billingMonth)
+    {
+        var query = _context.Bills.AsNoTracking().AsQueryable();
+
+        if (caller.IsZoneAdmin())
+            zoneId = caller.GetZoneId();
+
+        if (!string.IsNullOrEmpty(zoneId))
+            query = query.Where(b => b.ZoneId == zoneId);
+
+        if (!string.IsNullOrEmpty(billingMonth))
+            query = query.Where(b => b.BillingMonth == billingMonth);
+
+        var rawSummary = await query
+            .GroupBy(b => new { b.ZoneId, b.BillingMonth })
+            .Select(g => new
+            {
+                g.Key.ZoneId,
+                g.Key.BillingMonth,
+                TotalBills = g.Count(),
+                TotalUnitsKwh = g.Sum(b => b.TotalUnits),
+                TotalAmountInr = g.Sum(b => b.Amount)
+            })
+            .OrderByDescending(x => x.BillingMonth)
+            .ToListAsync();
+
+        return rawSummary.Select(x => new
+        {
+            x.ZoneId,
+            x.BillingMonth,
+            x.TotalBills,
+            TotalUnitsKwh = Math.Round(x.TotalUnitsKwh, 2),
+            x.TotalAmountInr
+        }).ToList();
+    }
+
+    /// <summary>Renders a PDF invoice for a stored bill and its persisted BillDays without recalculating tariffs.</summary>
     public async Task<(byte[] Bytes, string FileName)> GenerateBillPdfAsync(ClaimsPrincipal caller, string billId)
     {
         var bill = await _context.Bills
@@ -131,6 +170,7 @@ public class ReportPdfService : IReportPdfService
         return (pdfBytes, $"{bill.Id}.pdf");
     }
 
+    /// <summary>Builds a Zone Consumption report (PDF, CSV, or JSON) aggregated from persisted MeterReadings inside zone scope.</summary>
     public async Task<ReportPayload> GenerateZoneConsumptionReportAsync(
         ClaimsPrincipal caller,
         string? zoneId,
@@ -227,6 +267,7 @@ public class ReportPdfService : IReportPdfService
         return new ReportPayload { Format = "json", JsonData = new { period = periodLabel, scope = scopeLabel, items = rows } };
     }
 
+    /// <summary>Generates a Meter-Specific report (PDF, CSV, or JSON) over a validated date range within caller permissions.</summary>
     public async Task<ReportPayload> GenerateMeterReportAsync(ClaimsPrincipal caller, string meterId, DateTime? from, DateTime? to, string format)
     {
         var meter = await _context.Meters.Include(m => m.Zone).FirstOrDefaultAsync(m => m.Id == meterId)
@@ -299,6 +340,7 @@ public class ReportPdfService : IReportPdfService
         };
     }
 
+    /// <summary>Generates an Enterprise cross-zone comparison report (PDF, CSV, or JSON) from persisted readings and counts.</summary>
     public async Task<ReportPayload> GenerateEnterpriseComparisonReportAsync(DateTime? from, DateTime? to, string format)
     {
         var startUtc = (from ?? DateTime.UtcNow.AddDays(-30)).ToUniversalTime();
@@ -370,6 +412,7 @@ public class ReportPdfService : IReportPdfService
         return new ReportPayload { Format = "json", JsonData = new { period = periodLabel, scope = "Organization-Wide", zones = rows } };
     }
 
+    /// <summary>Exports filtered audit log entries into formula-safe CSV or formatted QuestPDF report payloads.</summary>
     public async Task<ReportPayload> GenerateAuditLogsReportAsync(
         string? userId,
         string? action,
@@ -425,6 +468,7 @@ public class ReportPdfService : IReportPdfService
         };
     }
 
+    /// <summary>Renders a consistent branded QuestPDF table report with title, selected period, scope, and UTC timestamp.</summary>
     private static byte[] BuildTablePdf(string title, string period, string scope, string[] headers, List<string[]> rows)
     {
         return Document.Create(container =>

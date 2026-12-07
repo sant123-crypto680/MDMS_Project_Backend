@@ -24,6 +24,7 @@ public class AnalyticsService : IAnalyticsService
         _context = context;
     }
 
+    /// <summary>Aggregates live MeterReadings into chart buckets (Day/Week/Month/Year) inside user, zone, or enterprise scope.</summary>
     public async Task<ConsumptionGraphDto> GetConsumptionChartAsync(
         ClaimsPrincipal caller,
         string scope,
@@ -38,6 +39,9 @@ public class AnalyticsService : IAnalyticsService
         {
             case "user":
             {
+                if (caller.IsEndUser() && !string.IsNullOrWhiteSpace(scopeId) && scopeId != caller.GetUserId())
+                    throw new ForbiddenException("You cannot view consumption analytics for another customer.");
+
                 var targetUserId = caller.IsEndUser() ? caller.GetUserId()! : (scopeId ?? caller.GetUserId()!);
                 var targetUser = await _context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == targetUserId)
                     ?? throw new NotFoundException($"User '{targetUserId}' not found.");
@@ -50,6 +54,9 @@ public class AnalyticsService : IAnalyticsService
             }
             case "zone":
             {
+                if (caller.IsZoneAdmin() && !string.IsNullOrWhiteSpace(scopeId) && scopeId != caller.GetZoneId())
+                    throw new ForbiddenException("You cannot view consumption analytics for another zone.");
+
                 var targetZoneId = caller.IsZoneAdmin() ? caller.GetZoneId()! : (scopeId ?? string.Empty);
                 if (string.IsNullOrWhiteSpace(targetZoneId))
                     throw new BusinessRuleException("scopeId (zoneId) is required for zone analytics.");
@@ -75,6 +82,7 @@ public class AnalyticsService : IAnalyticsService
         return await AggregateForMetersAsync(meterIds, range, referenceDate);
     }
 
+    /// <summary>Builds a reading-derived time-series chart for a single meter after checking owner/zone permissions.</summary>
     public async Task<ConsumptionGraphDto> GetMeterChartAsync(ClaimsPrincipal caller, string meterId, string range, DateTime? referenceDate)
     {
         var meter = await _context.Meters.AsNoTracking().FirstOrDefaultAsync(m => m.Id == meterId)
@@ -86,6 +94,7 @@ public class AnalyticsService : IAnalyticsService
         return await AggregateForMetersAsync(new List<string> { meter.Id }, range, referenceDate);
     }
 
+    /// <summary>Computes per-zone consumption totals and normalized intensity percentages for the Enterprise heat-map.</summary>
     public async Task<List<HeatMapZoneDto>> GetEnterpriseHeatMapAsync(string period)
     {
         var now = DateTime.UtcNow;
@@ -110,6 +119,7 @@ public class AnalyticsService : IAnalyticsService
         return ReadingAggregator.ComputeHeatMap(pairs);
     }
 
+    /// <summary>Queries the required historical reading window once and dispatches to the pure ReadingAggregator helpers.</summary>
     private async Task<ConsumptionGraphDto> AggregateForMetersAsync(List<string> meterIds, string range, DateTime? referenceDate)
     {
         var normRange = string.IsNullOrWhiteSpace(range) ? "month" : range.Trim().ToLower();

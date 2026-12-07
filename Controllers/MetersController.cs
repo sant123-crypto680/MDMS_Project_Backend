@@ -6,6 +6,9 @@ using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
+/// <summary>
+/// Manages smart meter records enforcing unique Meter IDs, single owner, single same-zone assignment, and bulk deactivation.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
 [Authorize]
@@ -18,6 +21,9 @@ public class MetersController : ControllerBase
         _meters = meters;
     }
 
+    /// <summary>
+    /// Searches, filters, sorts, and paginates meters on the server scoped by End-User ownership or Zone Admin zone.
+    /// </summary>
     [HttpGet]
     public async Task<IActionResult> GetMeters(
         [FromQuery] string? ownerId,
@@ -32,12 +38,18 @@ public class MetersController : ControllerBase
         return Ok(await _meters.GetMetersAsync(User, ownerId, zoneId, status, isPrimary, search, sortBy, page, pageSize));
     }
 
+    /// <summary>
+    /// Retrieves a meter DTO by ID after validating customer ownership or zone scope.
+    /// </summary>
     [HttpGet("{id}")]
     public async Task<IActionResult> GetMeter(string id)
     {
         return Ok(await _meters.GetMeterByIdAsync(User, id));
     }
 
+    /// <summary>
+    /// Registers a new meter with a unique ID and one active owner in the matching zone; increments meter counts and logs audit.
+    /// </summary>
     [Authorize(Roles = "zone_admin,enterprise")]
     [HttpPost]
     public async Task<IActionResult> CreateMeter([FromBody] CreateMeterRequest request)
@@ -46,6 +58,9 @@ public class MetersController : ControllerBase
         return CreatedAtAction(nameof(GetMeter), new { id = meter.Id }, meter);
     }
 
+    /// <summary>
+    /// Updates meter assignment, tariff, or details inside a transaction and adjusts owner/zone counts if reassigned.
+    /// </summary>
     [Authorize(Roles = "zone_admin,enterprise")]
     [HttpPut("{id}")]
     public async Task<IActionResult> UpdateMeter(string id, [FromBody] UpdateMeterRequest request)
@@ -54,6 +69,9 @@ public class MetersController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Activates, deactivates, or updates operational status of a meter within permitted zone scope.
+    /// </summary>
     [Authorize(Roles = "zone_admin,enterprise")]
     [HttpPatch("{id}/status")]
     public async Task<IActionResult> UpdateMeterStatus(string id, [FromBody] StatusUpdateRequest request)
@@ -61,6 +79,9 @@ public class MetersController : ControllerBase
         return Ok(await _meters.UpdateStatusAsync(User, id, request.Status));
     }
 
+    /// <summary>
+    /// Bulk-deactivates meters within caller zone scope inside a transaction and reports per-meter outcomes.
+    /// </summary>
     [Authorize(Roles = "zone_admin,enterprise")]
     [HttpPost("bulk-deactivate")]
     public async Task<IActionResult> BulkDeactivateMeters([FromBody] BulkIdsRequest request)
@@ -68,6 +89,9 @@ public class MetersController : ControllerBase
         return Ok(await _meters.BulkDeactivateAsync(User, request.Ids));
     }
 
+    /// <summary>
+    /// Permanently removes a meter record (Enterprise Admin only) and decrements related meter counts.
+    /// </summary>
     [Authorize(Roles = "enterprise")]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteMeter(string id)

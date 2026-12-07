@@ -42,4 +42,19 @@ public static class ClaimsPrincipalExtensions
         if (user.IsEndUser()) return user.GetUserId() == targetUserId;
         return false;
     }
+
+    /// <summary>
+    /// Enterprise can manage any user; Zone Admin can only modify/deactivate end_user accounts in their own zone.
+    /// </summary>
+    public static bool CanManageUserAccount(this ClaimsPrincipal user, string targetRole, string? targetUserZoneId)
+    {
+        if (user.IsEnterprise()) return true;
+        if (user.IsZoneAdmin())
+        {
+            return targetRole.Equals("end_user", StringComparison.OrdinalIgnoreCase) &&
+                   !string.IsNullOrEmpty(targetUserZoneId) &&
+                   user.GetZoneId() == targetUserZoneId;
+        }
+        return false;
+    }
 }

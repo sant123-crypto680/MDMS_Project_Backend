@@ -6,13 +6,13 @@ public class RefreshTokenRequest
     public string RefreshToken { get; set; } = string.Empty;
 }
 
-// Response returned on successful login or token refresh
+// Response returned on successful login or token refresh (returns safe UserSummaryDto instead of EF entity)
 public class AuthResponse
 {
     public string AccessToken { get; set; } = string.Empty;
     public string RefreshToken { get; set; } = string.Empty;
     public DateTime AccessTokenExpiresAt { get; set; }
-    public User? User { get; set; }
+    public UserSummaryDto? User { get; set; }
 }
 
 // PHASE 2: Request body for POST /api/Auth/change-password

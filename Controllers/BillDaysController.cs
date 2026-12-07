@@ -1,75 +1,73 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Data;
-using MDMS_PRoject_Backend.Models;
+using MDMS_PRoject_Backend.Models.DTOs;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
+/// <summary>
+/// Exposes daily usage breakdowns associated with existing bills, scoped strictly by user/zone permissions.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class BillDaysController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
+    private readonly IBillingQueryService _billing;
 
-    public BillDaysController(ApplicationDbContext context)
+    public BillDaysController(IBillingQueryService billing)
     {
-        _context = context;
+        _billing = billing;
     }
 
+    /// <summary>
+    /// Lists daily bill breakdown rows permitted for the caller, optionally filtered by parent billId.
+    /// </summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<BillDay>>> GetBillDays([FromQuery] string? billId)
+    public async Task<ActionResult<IEnumerable<BillDayDto>>> GetBillDays([FromQuery] string? billId)
     {
-        var query = _context.BillDays.AsQueryable();
-        if (!string.IsNullOrEmpty(billId))
-        {
-            query = query.Where(d => d.BillId == billId);
-        }
-        return await query.OrderBy(d => d.Date).ToListAsync();
+        return Ok(await _billing.GetBillDaysAsync(User, billId));
     }
 
+    /// <summary>
+    /// Returns a specific daily breakdown entry after verifying the caller can access its parent bill.
+    /// </summary>
     [HttpGet("{id}")]
-    public async Task<ActionResult<BillDay>> GetBillDay(string id)
+    public async Task<ActionResult<BillDayDto>> GetBillDay(string id)
     {
-        var day = await _context.BillDays.FindAsync(id);
-        if (day == null) return NotFound();
-        return day;
+        return Ok(await _billing.GetBillDayByIdAsync(User, id));
     }
 
+    /// <summary>
+    /// Creates a bill-day record (Enterprise Admin maintenance only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpPost]
-    public async Task<ActionResult<BillDay>> CreateBillDay(BillDay billDay)
+    public async Task<ActionResult<BillDayDto>> CreateBillDay([FromBody] CreateBillDayRequest request)
     {
-        _context.BillDays.Add(billDay);
-        await _context.SaveChangesAsync();
-        return CreatedAtAction(nameof(GetBillDay), new { id = billDay.Id }, billDay);
+        var created = await _billing.CreateBillDayAsync(User, request);
+        return CreatedAtAction(nameof(GetBillDay), new { id = created.Id }, created);
     }
 
+    /// <summary>
+    /// Updates an existing bill-day record (Enterprise Admin maintenance only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpPut("{id}")]
-    public async Task<IActionResult> UpdateBillDay(string id, BillDay billDay)
+    public async Task<IActionResult> UpdateBillDay(string id, [FromBody] CreateBillDayRequest request)
     {
-        if (id != billDay.Id) return BadRequest("ID mismatch");
-
-        _context.Entry(billDay).State = EntityState.Modified;
-        try
-        {
-            await _context.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!_context.BillDays.Any(e => e.Id == id)) return NotFound();
-            throw;
-        }
-
+        await _billing.UpdateBillDayAsync(User, id, request);
         return NoContent();
     }
 
+    /// <summary>
+    /// Deletes a bill-day record (Enterprise Admin maintenance only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteBillDay(string id)
     {
-        var billDay = await _context.BillDays.FindAsync(id);
-        if (billDay == null) return NotFound();
-
-        _context.BillDays.Remove(billDay);
-        await _context.SaveChangesAsync();
+        await _billing.DeleteBillDayAsync(User, id);
         return NoContent();
     }
 }

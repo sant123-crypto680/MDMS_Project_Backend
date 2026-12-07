@@ -115,3 +115,128 @@ public class UpdateEnterpriseSettingsRequest
     public string Currency { get; set; } = "INR";
     public string? NotificationDefaults { get; set; }
 }
+
+// ── ALERTS ────────────────────────────────────────────────────────────────────
+public class CreateAlertRequest
+{
+    public string? Id { get; set; }
+    public string ZoneId { get; set; } = string.Empty;
+    public string? MeterId { get; set; }
+    public string Type { get; set; } = string.Empty;
+    public string Severity { get; set; } = "Warning";
+    public string Status { get; set; } = "Pending";
+    public string Message { get; set; } = string.Empty;
+}
+
+public class UpdateAlertRequest
+{
+    public string? Id { get; set; }
+    public string? ZoneId { get; set; }
+    public string? MeterId { get; set; }
+    public string Type { get; set; } = string.Empty;
+    public string Severity { get; set; } = "Warning";
+    public string Status { get; set; } = "Pending";
+    public string Message { get; set; } = string.Empty;
+}
+
+// ── NOTIFICATIONS ─────────────────────────────────────────────────────────────
+public class CreateNotificationRequest
+{
+    public string? Id { get; set; }
+    public string UserId { get; set; } = string.Empty;
+    public string Type { get; set; } = "maintenance";
+    public string Title { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+}
+
+// ── BILLS, BILL DAYS & PAYMENTS (Enterprise seeded/admin maintenance) ─────────
+public class CreateBillRequest
+{
+    public string? Id { get; set; }
+    public string UserId { get; set; } = string.Empty;
+    public string MeterId { get; set; } = string.Empty;
+    public string ZoneId { get; set; } = string.Empty;
+    public string BillingMonth { get; set; } = string.Empty;
+    public DateTime DueDate { get; set; }
+    public double PreviousReading { get; set; }
+    public double CurrentReading { get; set; }
+    public double TotalUnits { get; set; }
+    public decimal EnergyCharge { get; set; }
+    public decimal FixedCharge { get; set; }
+    public decimal TaxAmount { get; set; }
+    public decimal Amount { get; set; }
+    public string Status { get; set; } = "Pending";
+    public DateTime? PaidOn { get; set; }
+}
+
+public class UpdateBillRequest : CreateBillRequest
+{
+}
+
+public class CreateBillDayRequest
+{
+    public string? Id { get; set; }
+    public string BillId { get; set; } = string.Empty;
+    public DateTime Date { get; set; }
+    public double Reading { get; set; }
+    public double Consumption { get; set; }
+    public decimal Cost { get; set; }
+}
+
+public class CreatePaymentRequest
+{
+    public string? Id { get; set; }
+    public string BillId { get; set; } = string.Empty;
+    public string UserId { get; set; } = string.Empty;
+    public decimal AmountPaid { get; set; }
+    public string Method { get; set; } = "UPI";
+    public string? TransactionRef { get; set; }
+    public string Status { get; set; } = "Success";
+    public DateTime? PaidOn { get; set; }
+}
+
+// ── TARIFFS, METER READINGS & CONSUMPTION SERIES ──────────────────────────────
+public class CreateTariffRequest
+{
+    public string? Id { get; set; }
+    public string Category { get; set; } = string.Empty;
+    public decimal FixedCharge { get; set; }
+    public decimal TaxPercent { get; set; }
+    public DateTime? EffectiveFrom { get; set; }
+}
+
+public class CreateTariffSlabRequest
+{
+    public string? Id { get; set; }
+    public string TariffId { get; set; } = string.Empty;
+    public decimal FromUnit { get; set; }
+    public decimal? ToUnit { get; set; }
+    public decimal RatePerUnit { get; set; }
+}
+
+public class CreateMeterReadingRequest
+{
+    public string? Id { get; set; }
+    public string MeterId { get; set; } = string.Empty;
+    public DateTime? Timestamp { get; set; }
+    public string Granularity { get; set; } = "hourly";
+    public double Reading { get; set; }
+    public double Consumption { get; set; }
+    public string? Note { get; set; }
+}
+
+public class CreateConsumptionSeriesRequest
+{
+    public string? Id { get; set; }
+    public string Scope { get; set; } = "user";
+    public string ScopeId { get; set; } = string.Empty;
+    public string Range { get; set; } = "month";
+    public List<string> Labels { get; set; } = new();
+    public List<double> Current { get; set; } = new();
+    public List<double> Previous { get; set; } = new();
+    public double TotalConsumption { get; set; }
+    public double AverageConsumption { get; set; }
+    public double MaxUsage { get; set; }
+    public double MinUsage { get; set; }
+}
+

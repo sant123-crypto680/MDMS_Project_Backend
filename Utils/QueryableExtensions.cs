@@ -8,6 +8,7 @@ namespace MDMS_PRoject_Backend.Utils;
 /// </summary>
 public static class QueryableExtensions
 {
+    /// <summary>Applies bounded Skip/Take pagination and total row count directly on the IQueryable source.</summary>
     public static async Task<PagedResult<T>> ToPagedResultAsync<T>(
         this IQueryable<T> query,
         int page,

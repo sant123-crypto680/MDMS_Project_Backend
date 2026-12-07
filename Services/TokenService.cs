@@ -33,11 +33,12 @@ public class TokenService
         int expiryMinutes = int.TryParse(jwtSection["AccessTokenExpirationMinutes"], out var mins) ? mins : 15;
         var expiresAt = DateTime.UtcNow.AddMinutes(expiryMinutes);
 
-        // Claims are embedded inside the JWT so middleware knows who the user is and what role they have
+        // Minimal required claims only (avoid sensitive personal data like email/phone inside JWT)
         var claims = new List<Claim>
         {
+            new(JwtRegisteredClaimNames.Sub, user.Id),
             new(ClaimTypes.NameIdentifier, user.Id),
-            new(ClaimTypes.Email, user.Email),
+            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
             new(ClaimTypes.Name, user.Name),
             new(ClaimTypes.Role, user.Role) // Used by [Authorize(Roles = "...")]
         };

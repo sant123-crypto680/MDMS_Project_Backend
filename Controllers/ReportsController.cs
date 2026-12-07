@@ -1,69 +1,37 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Authorization;
-using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
-// PHASE 2: Reports API (Zone Consumption, Meter Readings, Enterprise Comparison, Audit Logs in JSON/CSV/PDF)
+/// <summary>
+/// Downloadable PDF, CSV, and JSON report endpoints (Zone Consumption, Meter-Specific, Enterprise Comparison, Audit Logs).
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
 [Authorize]
 public class ReportsController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
     private readonly IReportPdfService _reports;
 
-    public ReportsController(ApplicationDbContext context, IReportPdfService reports)
+    public ReportsController(IReportPdfService reports)
     {
-        _context = context;
         _reports = reports;
     }
 
-    // Preserved summary endpoint: GET /api/Reports/consumption?zoneId=&billingMonth=
+    /// <summary>
+    /// Returns a monthly zone-by-zone consumption and revenue summary from billed usage within zone scope.
+    /// </summary>
     [Authorize(Roles = "zone_admin,enterprise")]
     [HttpGet("consumption")]
     public async Task<IActionResult> GetConsumptionReport([FromQuery] string? zoneId, [FromQuery] string? billingMonth)
     {
-        var query = _context.Bills.AsQueryable();
-
-        if (User.IsZoneAdmin())
-            zoneId = User.GetZoneId();
-
-        if (!string.IsNullOrEmpty(zoneId))
-            query = query.Where(b => b.ZoneId == zoneId);
-
-        if (!string.IsNullOrEmpty(billingMonth))
-            query = query.Where(b => b.BillingMonth == billingMonth);
-
-        var rawSummary = await query
-            .GroupBy(b => new { b.ZoneId, b.BillingMonth })
-            .Select(g => new
-            {
-                g.Key.ZoneId,
-                g.Key.BillingMonth,
-                TotalBills = g.Count(),
-                TotalUnitsKwh = g.Sum(b => b.TotalUnits),
-                TotalAmountInr = g.Sum(b => b.Amount)
-            })
-            .OrderByDescending(x => x.BillingMonth)
-            .ToListAsync();
-
-        var summary = rawSummary.Select(x => new
-        {
-            x.ZoneId,
-            x.BillingMonth,
-            x.TotalBills,
-            TotalUnitsKwh = Math.Round(x.TotalUnitsKwh, 2),
-            x.TotalAmountInr
-        }).ToList();
-
-        return Ok(summary);
+        return Ok(await _reports.GetConsumptionSummaryAsync(User, zoneId, billingMonth));
     }
 
-    // GET /api/Reports/zone-consumption?zoneId=&from=&to=&meterIds=&format=pdf|csv|json
+    /// <summary>
+    /// Generates a Zone Consumption report in PDF, CSV, or JSON across selected meters and date range within zone scope.
+    /// </summary>
     [Authorize(Roles = "zone_admin,enterprise")]
     [HttpGet("zone-consumption")]
     public async Task<IActionResult> GetZoneConsumptionReport(
@@ -79,7 +47,9 @@ public class ReportsController : ControllerBase
             : Ok(payload.JsonData);
     }
 
-    // GET /api/Reports/meter/{meterId}?from=&to=&format=pdf|csv|json
+    /// <summary>
+    /// Generates a Meter-Specific readings and consumption report in PDF, CSV, or JSON after checking ownership/zone access.
+    /// </summary>
     [HttpGet("meter/{meterId}")]
     public async Task<IActionResult> GetMeterReport(
         string meterId,
@@ -93,7 +63,9 @@ public class ReportsController : ControllerBase
             : Ok(payload.JsonData);
     }
 
-    // GET /api/Reports/enterprise-comparison?from=&to=&format=pdf|csv|json
+    /// <summary>
+    /// Generates an organization-wide cross-zone comparison report in PDF, CSV, or JSON (Enterprise Admin only).
+    /// </summary>
     [Authorize(Roles = "enterprise")]
     [HttpGet("enterprise-comparison")]
     public async Task<IActionResult> GetEnterpriseComparison(
@@ -107,7 +79,9 @@ public class ReportsController : ControllerBase
             : Ok(payload.JsonData);
     }
 
-    // GET /api/Reports/audit-logs?userId=&action=&resource=&status=&from=&to=&format=csv|pdf
+    /// <summary>
+    /// Exports filtered audit logs as downloadable CSV or PDF (Enterprise Admin only).
+    /// </summary>
     [Authorize(Roles = "enterprise")]
     [HttpGet("audit-logs")]
     public async Task<IActionResult> ExportAuditLogs(

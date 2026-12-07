@@ -5,7 +5,6 @@ using MDMS_PRoject_Backend.Authorization;
 using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Middleware;
 using MDMS_PRoject_Backend.Models;
-using MDMS_PRoject_Backend.Models.Common;
 using MDMS_PRoject_Backend.Models.DTOs;
 using MDMS_PRoject_Backend.Utils;
 
@@ -14,10 +13,10 @@ namespace MDMS_PRoject_Backend.Services;
 public interface IZoneService
 {
     Task<object> GetZonesAsync(ClaimsPrincipal caller, string? status, string? search, string? sortBy, int? page, int pageSize);
-    Task<Zone> GetZoneByIdAsync(ClaimsPrincipal caller, string id);
+    Task<ZoneDto> GetZoneByIdAsync(ClaimsPrincipal caller, string id);
     Task<object> GetDeactivationImpactAsync(string id);
     Task<object> GetZoneCustomersAsync(ClaimsPrincipal caller, string zoneId);
-    Task<Zone> CreateZoneAsync(ClaimsPrincipal caller, CreateZoneRequest request);
+    Task<ZoneDto> CreateZoneAsync(ClaimsPrincipal caller, CreateZoneRequest request);
     Task UpdateZoneAsync(ClaimsPrincipal caller, string id, UpdateZoneRequest request);
     Task<object> UpdateStatusAsync(ClaimsPrincipal caller, string id, string status);
     Task DeleteZoneAsync(ClaimsPrincipal caller, string id);
@@ -25,6 +24,8 @@ public interface IZoneService
 
 public class ZoneService : IZoneService
 {
+    private static readonly string[] AllowedStatuses = ["Active", "Deactivated"];
+
     private readonly ApplicationDbContext _context;
     private readonly AuditService _audit;
     private readonly TokenService _tokenService;
@@ -42,9 +43,10 @@ public class ZoneService : IZoneService
         _emailService = emailService;
     }
 
+    /// <summary>Queries zones with Zone Admin scoping, search, status filter, allow-listed sort, and optional pagination.</summary>
     public async Task<object> GetZonesAsync(ClaimsPrincipal caller, string? status, string? search, string? sortBy, int? page, int pageSize)
     {
-        var query = _context.Zones.Include(z => z.Admin).Include(z => z.Settings).AsQueryable();
+        var query = _context.Zones.AsNoTracking().Include(z => z.Admin).AsQueryable();
 
         if (caller.IsZoneAdmin())
         {
@@ -66,35 +68,56 @@ public class ZoneService : IZoneService
 
         query = sortBy switch
         {
-            "name_desc"   => query.OrderByDescending(z => z.Name),
-            "meters_desc" => query.OrderByDescending(z => z.TotalMeters),
-            "meters_asc"  => query.OrderBy(z => z.TotalMeters),
-            "created_desc"=> query.OrderByDescending(z => z.CreatedAt),
-            _             => query.OrderBy(z => z.Name)
+            "name_desc"    => query.OrderByDescending(z => z.Name),
+            "location_asc" => query.OrderBy(z => z.Location),
+            "status_asc"   => query.OrderBy(z => z.Status),
+            "meters_desc"  => query.OrderByDescending(z => z.TotalMeters),
+            "meters_asc"   => query.OrderBy(z => z.TotalMeters),
+            "created_desc" => query.OrderByDescending(z => z.CreatedAt),
+            _              => query.OrderBy(z => z.Name)
         };
 
-        if (page.HasValue)
-            return await query.ToPagedResultAsync(page.Value, pageSize);
+        var dtoQuery = query.Select(z => new ZoneDto
+        {
+            Id = z.Id,
+            Name = z.Name,
+            Location = z.Location,
+            Pincode = z.Pincode,
+            Description = z.Description,
+            AdminId = z.AdminId,
+            AdminName = z.AdminName ?? (z.Admin != null ? z.Admin.Name : null),
+            Status = z.Status,
+            TotalMeters = z.TotalMeters,
+            CreatedAt = z.CreatedAt,
+            Latitude = z.Latitude,
+            Longitude = z.Longitude
+        });
 
-        return await query.ToListAsync();
+        if (page.HasValue)
+            return await dtoQuery.ToPagedResultAsync(page.Value, pageSize);
+
+        return await dtoQuery.ToListAsync();
     }
 
-    public async Task<Zone> GetZoneByIdAsync(ClaimsPrincipal caller, string id)
+    /// <summary>Returns a single zone DTO after verifying caller access to the requested zone.</summary>
+    public async Task<ZoneDto> GetZoneByIdAsync(ClaimsPrincipal caller, string id)
     {
         if (!caller.CanAccessZone(id))
             throw new ForbiddenException("You do not have permission to view this zone.");
 
         var zone = await _context.Zones
+            .AsNoTracking()
             .Include(z => z.Admin)
-            .Include(z => z.Settings)
-            .FirstOrDefaultAsync(z => z.Id == id);
+            .FirstOrDefaultAsync(z => z.Id == id)
+            ?? throw new NotFoundException($"Zone '{id}' not found.");
 
-        return zone ?? throw new NotFoundException($"Zone '{id}' not found.");
+        return zone.ToDto();
     }
 
+    /// <summary>Calculates active meter and customer counts affected prior to zone deactivation.</summary>
     public async Task<object> GetDeactivationImpactAsync(string id)
     {
-        var zone = await _context.Zones.FindAsync(id)
+        var zone = await _context.Zones.AsNoTracking().FirstOrDefaultAsync(z => z.Id == id)
             ?? throw new NotFoundException($"Zone '{id}' not found.");
 
         var affectedMetersCount = await _context.Meters.CountAsync(m => m.ZoneId == id && m.Status == "Active");
@@ -110,6 +133,7 @@ public class ZoneService : IZoneService
         };
     }
 
+    /// <summary>Lists customer accounts belonging to a zone after enforcing zone access.</summary>
     public async Task<object> GetZoneCustomersAsync(ClaimsPrincipal caller, string zoneId)
     {
         if (!caller.CanAccessZone(zoneId))
@@ -119,7 +143,9 @@ public class ZoneService : IZoneService
             throw new NotFoundException($"Zone '{zoneId}' not found.");
 
         return await _context.Users
+            .AsNoTracking()
             .Where(u => u.ZoneId == zoneId && u.Role == "end_user")
+            .OrderBy(u => u.Name)
             .Select(u => new
             {
                 u.Id,
@@ -136,7 +162,8 @@ public class ZoneService : IZoneService
             .ToListAsync();
     }
 
-    public async Task<Zone> CreateZoneAsync(ClaimsPrincipal caller, CreateZoneRequest request)
+    /// <summary>Creates a zone, validates/onboards its Zone Admin inside a transaction, initializes ZoneSettings, and sends setup email.</summary>
+    public async Task<ZoneDto> CreateZoneAsync(ClaimsPrincipal caller, CreateZoneRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
             throw new BusinessRuleException("Zone Name is required.");
@@ -167,9 +194,7 @@ public class ZoneService : IZoneService
 
         if (!string.IsNullOrWhiteSpace(request.AdminId))
         {
-            adminToEmail = await _context.Users.FindAsync(request.AdminId)
-                ?? throw new BusinessRuleException($"Assigned Admin '{request.AdminId}' was not found.");
-
+            adminToEmail = await ValidateAssignableZoneAdminAsync(request.AdminId, excludeZoneId: null);
             zone.AdminId = adminToEmail.Id;
             zone.AdminName = adminToEmail.Name;
             adminToEmail.ZoneId = zone.Id;
@@ -226,9 +251,10 @@ public class ZoneService : IZoneService
         await _audit.LogAsync(caller, "Created zone", $"Zone {zone.Id} ({zone.Name})");
         await tx.CommitAsync();
 
-        return zone;
+        return zone.ToDto();
     }
 
+    /// <summary>Updates zone metadata and administrator assignment while enforcing unique names and 1:1 admin rules.</summary>
     public async Task UpdateZoneAsync(ClaimsPrincipal caller, string id, UpdateZoneRequest request)
     {
         if (!string.IsNullOrEmpty(request.Id) && id != request.Id)
@@ -243,18 +269,19 @@ public class ZoneService : IZoneService
         if (await _context.Zones.AnyAsync(z => z.Id != id && z.Name.ToLower() == request.Name.Trim().ToLower()))
             throw new ConflictException($"Zone Name '{request.Name}' already exists.");
 
+        if (!string.IsNullOrWhiteSpace(request.Status))
+            zone.Status = NormalizeAllowedStatus(request.Status);
+
         zone.Name = request.Name.Trim();
         zone.Location = request.Location;
         zone.Pincode = request.Pincode;
         zone.Description = request.Description;
         zone.Latitude = request.Latitude;
         zone.Longitude = request.Longitude;
-        if (!string.IsNullOrWhiteSpace(request.Status)) zone.Status = request.Status;
 
         if (!string.IsNullOrWhiteSpace(request.AdminId) && request.AdminId != zone.AdminId)
         {
-            var admin = await _context.Users.FindAsync(request.AdminId)
-                ?? throw new BusinessRuleException($"Assigned Admin '{request.AdminId}' was not found.");
+            var admin = await ValidateAssignableZoneAdminAsync(request.AdminId, excludeZoneId: zone.Id);
             zone.AdminId = admin.Id;
             zone.AdminName = admin.Name;
             admin.ZoneId = zone.Id;
@@ -265,25 +292,61 @@ public class ZoneService : IZoneService
         await _audit.LogAsync(caller, "Updated zone", $"Zone {zone.Id} ({zone.Name})");
     }
 
+    /// <summary>Validates and updates zone Active/Deactivated status, logs an audit entry, and returns affected meter count.</summary>
     public async Task<object> UpdateStatusAsync(ClaimsPrincipal caller, string id, string status)
     {
+        var normalizedStatus = NormalizeAllowedStatus(status);
+
         var zone = await _context.Zones.FindAsync(id)
             ?? throw new NotFoundException($"Zone '{id}' not found.");
 
-        zone.Status = status;
+        zone.Status = normalizedStatus;
         await _context.SaveChangesAsync();
-        await _audit.LogAsync(caller, $"{status} zone", $"Zone {zone.Id}");
+        await _audit.LogAsync(caller, $"{normalizedStatus} zone", $"Zone {zone.Id}");
 
-        return new { zone.Id, zone.Status, affectedMeters = zone.TotalMeters };
+        var affectedMeters = await _context.Meters.CountAsync(m => m.ZoneId == id && m.Status == "Active");
+        return new { zone.Id, zone.Status, affectedMeters };
     }
 
+    /// <summary>Hard-deletes an empty zone (zones with meters must be soft-deactivated instead).</summary>
     public async Task DeleteZoneAsync(ClaimsPrincipal caller, string id)
     {
         var zone = await _context.Zones.FindAsync(id)
             ?? throw new NotFoundException($"Zone '{id}' not found.");
 
+        if (await _context.Meters.AnyAsync(m => m.ZoneId == id))
+            throw new ConflictException("Cannot hard-delete a zone that has meters. Deactivate the zone instead.");
+
         _context.Zones.Remove(zone);
         await _context.SaveChangesAsync();
         await _audit.LogAsync(caller, "Deleted zone", $"Zone {zone.Id}");
+    }
+
+    /// <summary>Verifies an assigned administrator exists, holds zone_admin role, is active, and is not assigned elsewhere.</summary>
+    private async Task<User> ValidateAssignableZoneAdminAsync(string adminId, string? excludeZoneId)
+    {
+        var admin = await _context.Users.FindAsync(adminId)
+            ?? throw new BusinessRuleException($"Assigned Admin '{adminId}' was not found.");
+
+        if (!admin.Role.Equals("zone_admin", StringComparison.OrdinalIgnoreCase))
+            throw new BusinessRuleException("Assigned zone administrator must have the 'zone_admin' role.");
+
+        if (admin.Status.Equals("Deactivated", StringComparison.OrdinalIgnoreCase))
+            throw new BusinessRuleException("Cannot assign a deactivated administrator to a zone.");
+
+        var existingZone = await _context.Zones
+            .AsNoTracking()
+            .FirstOrDefaultAsync(z => z.AdminId == adminId && (excludeZoneId == null || z.Id != excludeZoneId));
+
+        if (existingZone != null)
+            throw new ConflictException($"Administrator '{admin.Name}' is already assigned to zone '{existingZone.Name}' ({existingZone.Id}).");
+
+        return admin;
+    }
+
+    private static string NormalizeAllowedStatus(string status)
+    {
+        var match = AllowedStatuses.FirstOrDefault(s => s.Equals(status?.Trim(), StringComparison.OrdinalIgnoreCase));
+        return match ?? throw new BusinessRuleException("Zone status must be 'Active' or 'Deactivated'.");
     }
 }

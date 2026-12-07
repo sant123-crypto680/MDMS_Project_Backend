@@ -1,66 +1,42 @@
-using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Authorization;
-using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Services;
-using MDMS_PRoject_Backend.Utils;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
-// PHASE 2: CSV Export endpoints (with zone scoping and CSV formula-injection protection)
+/// <summary>
+/// Role-scoped CSV export endpoints protected against CSV formula injection (=, +, -, @).
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
 [Authorize(Roles = "zone_admin,enterprise")]
 public class ExportsController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
+    private readonly IDataTransferService _transfer;
     private readonly IReportPdfService _reports;
 
-    public ExportsController(ApplicationDbContext context, IReportPdfService reports)
+    public ExportsController(IDataTransferService transfer, IReportPdfService reports)
     {
-        _context = context;
+        _transfer = transfer;
         _reports = reports;
     }
 
-    // GET /api/Exports/meters?status=&zoneId=&search=
+    /// <summary>
+    /// Exports permitted meter records as a formula-safe CSV matching the caller's active filters and zone scope.
+    /// </summary>
     [HttpGet("meters")]
     public async Task<IActionResult> ExportMeters(
         [FromQuery] string? status,
         [FromQuery] string? zoneId,
         [FromQuery] string? search)
     {
-        var query = _context.Meters.AsQueryable();
-
-        if (User.IsZoneAdmin())
-            zoneId = User.GetZoneId();
-
-        if (!string.IsNullOrEmpty(zoneId))
-            query = query.Where(m => m.ZoneId == zoneId);
-
-        if (!string.IsNullOrEmpty(status))
-            query = query.Where(m => m.Status.ToLower() == status.ToLower());
-
-        if (!string.IsNullOrEmpty(search))
-        {
-            var s = search.ToLower();
-            query = query.Where(m => m.Id.ToLower().Contains(s) || (m.OwnerName != null && m.OwnerName.ToLower().Contains(s)));
-        }
-
-        var meters = await query.OrderBy(m => m.Id).ToListAsync();
-
-        var sb = new StringBuilder();
-        sb.AppendLine("Id,OwnerId,OwnerName,ZoneId,ZoneName,TariffCategory,Status,LastReading");
-        foreach (var m in meters)
-        {
-            sb.AppendLine($"{CsvHelperUtils.SafeCsv(m.Id)},{CsvHelperUtils.SafeCsv(m.OwnerId)},{CsvHelperUtils.SafeCsv(m.OwnerName)},{CsvHelperUtils.SafeCsv(m.ZoneId)},{CsvHelperUtils.SafeCsv(m.ZoneName)},{CsvHelperUtils.SafeCsv(m.TariffCategory)},{CsvHelperUtils.SafeCsv(m.Status)},{m.LastReading}");
-        }
-
-        return File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", "meters_export.csv");
+        var (bytes, fileName) = await _transfer.ExportMetersCsvAsync(User, status, zoneId, search);
+        return File(bytes, "text/csv", fileName);
     }
 
-    // GET /api/Exports/audit-logs?userId=&action=&resource=&status=&from=&to=
+    /// <summary>
+    /// Exports filtered audit log entries as a formula-safe CSV (Enterprise Admin only).
+    /// </summary>
     [Authorize(Roles = "enterprise")]
     [HttpGet("audit-logs")]
     public async Task<IActionResult> ExportAuditLogs(
@@ -75,7 +51,9 @@ public class ExportsController : ControllerBase
         return File(payload.FileBytes!, payload.ContentType, payload.FileName);
     }
 
-    // GET /api/Exports/reports?zoneId=&from=&to=&meterIds=
+    /// <summary>
+    /// Exports reading-derived zone consumption statistics as CSV for the caller's permitted zone and date range.
+    /// </summary>
     [HttpGet("reports")]
     public async Task<IActionResult> ExportConsumptionReportCsv(
         [FromQuery] string? zoneId,

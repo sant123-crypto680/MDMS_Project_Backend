@@ -1,47 +1,41 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Data;
-using MDMS_PRoject_Backend.Models;
+using MDMS_PRoject_Backend.Models.DTOs;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
+/// <summary>
+/// Enterprise-wide configuration and retention settings API (Enterprise Admin only).
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles = "enterprise")] // Only Enterprise Admin can view/edit enterprise settings
+[Authorize(Roles = "enterprise")]
 public class EnterpriseSettingsController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
+    private readonly ISettingsService _settings;
 
-    public EnterpriseSettingsController(ApplicationDbContext context)
+    public EnterpriseSettingsController(ISettingsService settings)
     {
-        _context = context;
+        _settings = settings;
     }
 
+    /// <summary>
+    /// Retrieves organization-level retention, auto-logout, localization, and notification defaults.
+    /// </summary>
     [HttpGet]
-    public async Task<ActionResult<EnterpriseSettings>> GetEnterpriseSettings()
+    public async Task<ActionResult<EnterpriseSettingsDto>> GetEnterpriseSettings()
     {
-        var settings = await _context.EnterpriseSettings.FirstOrDefaultAsync();
-        if (settings == null) return NotFound();
-        return settings;
+        return Ok(await _settings.GetEnterpriseSettingsAsync());
     }
 
+    /// <summary>
+    /// Updates organization-wide policies/defaults and records an audit entry.
+    /// </summary>
     [HttpPut("{id}")]
-    public async Task<IActionResult> UpdateEnterpriseSettings(string id, EnterpriseSettings settings)
+    public async Task<IActionResult> UpdateEnterpriseSettings(string id, [FromBody] UpdateEnterpriseSettingsRequest request)
     {
-        if (id != settings.Id) return BadRequest("ID mismatch");
-
-        _context.Entry(settings).State = EntityState.Modified;
-        try
-        {
-            await _context.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!_context.EnterpriseSettings.Any(e => e.Id == id)) return NotFound();
-            throw;
-        }
-
+        await _settings.UpdateEnterpriseSettingsAsync(User, request, id);
         return NoContent();
     }
 }

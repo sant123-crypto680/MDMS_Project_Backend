@@ -1,27 +1,29 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Data;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
 /// <summary>
-/// Development-only mail previewer (/api/DevMailbox) so onboarding &amp; password reset links
-/// can be inspected locally when SMTP is not configured. Disabled in non-Development environments.
+/// Development-only mail previewer (/api/DevMailbox) so onboarding and password reset links
+/// can be inspected locally when SMTP is not configured. Disabled outside Development.
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
 public class DevMailboxController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
+    private readonly IAdminOperationsService _adminOps;
     private readonly IWebHostEnvironment _env;
 
-    public DevMailboxController(ApplicationDbContext context, IWebHostEnvironment env)
+    public DevMailboxController(IAdminOperationsService adminOps, IWebHostEnvironment env)
     {
-        _context = context;
+        _adminOps = adminOps;
         _env = env;
     }
 
+    /// <summary>
+    /// Lists up to 50 recent simulated emails captured locally in Development, optionally filtered by recipient email.
+    /// </summary>
     [AllowAnonymous]
     [HttpGet]
     public async Task<IActionResult> GetMessages([FromQuery] string? toEmail)
@@ -29,18 +31,12 @@ public class DevMailboxController : ControllerBase
         if (!_env.IsDevelopment())
             return NotFound();
 
-        var query = _context.DevMailMessages.AsQueryable();
-        if (!string.IsNullOrWhiteSpace(toEmail))
-            query = query.Where(m => m.ToEmail.ToLower() == toEmail.ToLower());
-
-        var messages = await query
-            .OrderByDescending(m => m.CreatedAt)
-            .Take(50)
-            .ToListAsync();
-
-        return Ok(messages);
+        return Ok(await _adminOps.GetDevMailMessagesAsync(toEmail));
     }
 
+    /// <summary>
+    /// Clears captured development mailbox messages (Development environment only).
+    /// </summary>
     [AllowAnonymous]
     [HttpDelete]
     public async Task<IActionResult> ClearMessages()
@@ -48,7 +44,7 @@ public class DevMailboxController : ControllerBase
         if (!_env.IsDevelopment())
             return NotFound();
 
-        await _context.DevMailMessages.ExecuteDeleteAsync();
+        await _adminOps.ClearDevMailMessagesAsync();
         return NoContent();
     }
 }

@@ -1,12 +1,18 @@
 using Microsoft.EntityFrameworkCore;
 using MDMS_PRoject_Backend.Data;
+using MDMS_PRoject_Backend.Middleware;
 using MDMS_PRoject_Backend.Models;
+using MDMS_PRoject_Backend.Models.DTOs;
 
 namespace MDMS_PRoject_Backend.Services;
 
 public interface IUserStatsService
 {
-    Task<List<UserStatusStats>> GetDynamicUserStatusStatsAsync(int? year, string? group);
+    Task<List<UserStatusStatsDto>> GetDynamicUserStatusStatsAsync(int? year, string? group);
+    Task<UserStatusStatsDto> GetStatByIdAsync(string id);
+    Task<UserStatusStatsDto> CreateStatAsync(UserStatusStatsDto request);
+    Task UpdateStatAsync(string id, UserStatusStatsDto request);
+    Task DeleteStatAsync(string id);
 }
 
 /// <summary>
@@ -22,9 +28,10 @@ public class UserStatsService : IUserStatsService
         _context = context;
     }
 
-    public async Task<List<UserStatusStats>> GetDynamicUserStatusStatsAsync(int? year, string? group)
+    /// <summary>Dynamically counts active and deactivated admins/consumers per year from Users.JoinedOn and DeactivatedOn.</summary>
+    public async Task<List<UserStatusStatsDto>> GetDynamicUserStatusStatsAsync(int? year, string? group)
     {
-        var users = await _context.Users
+        var users = await _context.Users.AsNoTracking()
             .Select(u => new { u.Role, u.Status, u.JoinedOn, u.DeactivatedOn })
             .ToListAsync();
 
@@ -36,7 +43,7 @@ public class UserStatsService : IUserStatsService
             ? new[] { "admin", "consumer" }
             : new[] { group.Trim().ToLower() };
 
-        var results = new List<UserStatusStats>();
+        var results = new List<UserStatusStatsDto>();
 
         foreach (var y in years)
         {
@@ -54,7 +61,7 @@ public class UserStatsService : IUserStatsService
 
                 int active = matching.Count() - deactivated;
 
-                results.Add(new UserStatusStats
+                results.Add(new UserStatusStatsDto
                 {
                     Id = $"USS-{y}-{(grp == "admin" ? "ADM" : "CON")}",
                     Year = y,
@@ -66,5 +73,65 @@ public class UserStatsService : IUserStatsService
         }
 
         return results;
+    }
+
+    /// <summary>Returns a stored user-status stat snapshot DTO by ID.</summary>
+    public async Task<UserStatusStatsDto> GetStatByIdAsync(string id)
+    {
+        var stat = await _context.UserStatusStats.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id)
+            ?? throw new NotFoundException($"UserStatusStats '{id}' not found.");
+
+        return new UserStatusStatsDto
+        {
+            Id = stat.Id,
+            Year = stat.Year,
+            Group = stat.Group,
+            ActiveCount = stat.ActiveCount,
+            DeactivatedCount = stat.DeactivatedCount
+        };
+    }
+
+    /// <summary>Creates a manual user-status stat record.</summary>
+    public async Task<UserStatusStatsDto> CreateStatAsync(UserStatusStatsDto request)
+    {
+        var stat = new UserStatusStats
+        {
+            Id = string.IsNullOrWhiteSpace(request.Id) ? $"USS-{request.Year}-{request.Group.ToUpper()}" : request.Id.Trim(),
+            Year = request.Year,
+            Group = request.Group,
+            ActiveCount = request.ActiveCount,
+            DeactivatedCount = request.DeactivatedCount
+        };
+        _context.UserStatusStats.Add(stat);
+        await _context.SaveChangesAsync();
+        request.Id = stat.Id;
+        return request;
+    }
+
+    /// <summary>Updates a stored user-status stat record.</summary>
+    public async Task UpdateStatAsync(string id, UserStatusStatsDto request)
+    {
+        if (!string.IsNullOrEmpty(request.Id) && id != request.Id)
+            throw new BusinessRuleException("ID mismatch.");
+
+        var stat = await _context.UserStatusStats.FindAsync(id)
+            ?? throw new NotFoundException($"UserStatusStats '{id}' not found.");
+
+        stat.Year = request.Year;
+        stat.Group = request.Group;
+        stat.ActiveCount = request.ActiveCount;
+        stat.DeactivatedCount = request.DeactivatedCount;
+
+        await _context.SaveChangesAsync();
+    }
+
+    /// <summary>Deletes a stored user-status stat record.</summary>
+    public async Task DeleteStatAsync(string id)
+    {
+        var stat = await _context.UserStatusStats.FindAsync(id)
+            ?? throw new NotFoundException($"UserStatusStats '{id}' not found.");
+
+        _context.UserStatusStats.Remove(stat);
+        await _context.SaveChangesAsync();
     }
 }
