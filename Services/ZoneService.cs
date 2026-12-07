@@ -221,8 +221,6 @@ public class ZoneService : IZoneService
             };
             adminToEmail.PasswordHash = new PasswordHasher<User>().HashPassword(adminToEmail, Guid.NewGuid().ToString("N"));
             _context.Users.Add(adminToEmail);
-
-            zone.AdminId = adminToEmail.Id;
             zone.AdminName = adminToEmail.Name;
         }
 
@@ -241,6 +239,13 @@ public class ZoneService : IZoneService
         });
 
         await _context.SaveChangesAsync();
+
+        // Break circular FK (Zone.AdminId <-> User.ZoneId) by linking AdminId after both rows exist
+        if (adminToEmail != null && zone.AdminId != adminToEmail.Id)
+        {
+            zone.AdminId = adminToEmail.Id;
+            await _context.SaveChangesAsync();
+        }
 
         if (adminToEmail != null)
         {

@@ -2,9 +2,9 @@ using System.Security.Claims;
 
 namespace MDMS_PRoject_Backend.Authorization;
 
-/// <summary>
-/// Centralized JWT claim readers and role/zone scoping checks derived strictly from validated tokens.
-/// </summary>
+
+// Centralized JWT claim readers and role/zone scoping checks derived strictly from validated tokens.
+
 public static class ClaimsPrincipalExtensions
 {
     public static string? GetUserId(this ClaimsPrincipal user) =>
@@ -22,9 +22,9 @@ public static class ClaimsPrincipalExtensions
     public static bool IsEndUser(this ClaimsPrincipal user) =>
         user.IsInRole("end_user");
 
-    /// <summary>
-    /// Enterprise can access any zone; Zone Admin only their assigned zone; End-User cannot access zone scope directly.
-    /// </summary>
+    
+    // Enterprise can access any zone; Zone Admin only their assigned zone; End-User cannot access zone scope directly.
+
     public static bool CanAccessZone(this ClaimsPrincipal user, string? targetZoneId)
     {
         if (user.IsEnterprise()) return true;
@@ -32,9 +32,8 @@ public static class ClaimsPrincipalExtensions
         return false;
     }
 
-    /// <summary>
-    /// Enterprise can access any user; Zone Admin only users in their zone; End-User only themselves.
-    /// </summary>
+    // Enterprise can access any user; Zone Admin only users in their zone; End-User only themselves.
+    
     public static bool CanAccessUser(this ClaimsPrincipal user, string targetUserId, string? targetUserZoneId)
     {
         if (user.IsEnterprise()) return true;
@@ -43,9 +42,9 @@ public static class ClaimsPrincipalExtensions
         return false;
     }
 
-    /// <summary>
-    /// Enterprise can manage any user; Zone Admin can only modify/deactivate end_user accounts in their own zone.
-    /// </summary>
+   
+    // Enterprise can manage any user; Zone Admin can only modify/deactivate end_user accounts in their own zone.
+
     public static bool CanManageUserAccount(this ClaimsPrincipal user, string targetRole, string? targetUserZoneId)
     {
         if (user.IsEnterprise()) return true;
