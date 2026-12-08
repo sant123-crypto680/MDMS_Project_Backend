@@ -102,6 +102,7 @@ public class ApplicationDbContext : DbContext
         modelBuilder.Entity<Bill>(entity =>
         {
             entity.HasKey(b => b.Id);
+            entity.HasIndex(b => new { b.MeterId, b.PeriodStart, b.PeriodEnd }).IsUnique();
 
             // User
             entity.HasOne(b => b.User)

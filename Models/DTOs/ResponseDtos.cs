@@ -85,8 +85,14 @@ public class BillDto
     public string ZoneId { get; set; } = string.Empty;
     public string? ZoneName { get; set; }
     public string BillingMonth { get; set; } = string.Empty;
+    public DateOnly PeriodStart { get; set; }
+    public DateOnly PeriodEnd { get; set; }
     public DateTime GeneratedOn { get; set; }
     public DateTime DueDate { get; set; }
+    public double OpeningReading { get; set; }
+    public double ClosingReading { get; set; }
+    public double Consumption { get; set; }
+    public decimal TariffRate { get; set; }
     public double PreviousReading { get; set; }
     public double CurrentReading { get; set; }
     public double TotalUnits { get; set; }

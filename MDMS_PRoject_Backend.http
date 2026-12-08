@@ -1,6 +1,44 @@
 @MDMS_PRoject_Backend_HostAddress = http://localhost:5178
+@accessToken = replace-with-access-token-from-login
+@billId = replace-with-generated-bill-id
 
-GET {{MDMS_PRoject_Backend_HostAddress}}/weatherforecast/
+### Log in with an Enterprise or Zone Admin account and copy its access token
+POST {{MDMS_PRoject_Backend_HostAddress}}/api/Auth/login
+Content-Type: application/json
+
+{
+  "email": "rajesh.enterprise@mdms.com",
+  "password": "12345"
+}
+
+### Generate a fixed-tariff bill for one calendar month
+POST {{MDMS_PRoject_Backend_HostAddress}}/api/billing/generate
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "meterId": "MTR-1001",
+  "billingMonth": "2026-11"
+}
+
+### Duplicate generation returns 409 Conflict
+POST {{MDMS_PRoject_Backend_HostAddress}}/api/billing/generate
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "meterId": "MTR-1001",
+  "billingMonth": "2026-11"
+}
+
+### List bills within the caller's role scope
+GET {{MDMS_PRoject_Backend_HostAddress}}/api/bills
+Authorization: Bearer {{accessToken}}
 Accept: application/json
 
 ###
+
+### Get a bill; end users can retrieve only their own
+GET {{MDMS_PRoject_Backend_HostAddress}}/api/bills/{{billId}}
+Authorization: Bearer {{accessToken}}
+Accept: application/json

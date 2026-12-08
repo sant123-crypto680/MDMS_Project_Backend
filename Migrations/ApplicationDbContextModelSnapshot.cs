@@ -18,7 +18,7 @@ namespace MDMS_PRoject_Backend.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.3")
+                .HasAnnotation("ProductVersion", "10.0.4")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -133,12 +133,21 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Property<DateTime?>("PaidOn")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateOnly>("PeriodEnd")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly>("PeriodStart")
+                        .HasColumnType("date");
+
                     b.Property<double>("PreviousReading")
                         .HasColumnType("double precision");
 
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<decimal>("TariffRate")
+                        .HasColumnType("numeric");
 
                     b.Property<decimal>("TaxAmount")
                         .HasColumnType("numeric");
@@ -156,11 +165,12 @@ namespace MDMS_PRoject_Backend.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("MeterId");
-
                     b.HasIndex("UserId");
 
                     b.HasIndex("ZoneId");
+
+                    b.HasIndex("MeterId", "PeriodStart", "PeriodEnd")
+                        .IsUnique();
 
                     b.ToTable("Bills");
                 });
