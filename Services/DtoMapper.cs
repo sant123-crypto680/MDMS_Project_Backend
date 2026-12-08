@@ -120,10 +120,15 @@ public static class DtoMapper
         ZoneId = a.ZoneId,
         ZoneName = a.ZoneName ?? a.Zone?.Name,
         MeterId = a.MeterId,
+        CustomerId = a.CustomerId,
         Type = a.Type,
         Severity = a.Severity,
         Status = a.Status,
         Message = a.Message,
+        Consumption = a.Consumption,
+        Threshold = a.Threshold,
+        PeriodStart = a.PeriodStart,
+        PeriodEnd = a.PeriodEnd,
         CreatedAt = a.CreatedAt
     };
 

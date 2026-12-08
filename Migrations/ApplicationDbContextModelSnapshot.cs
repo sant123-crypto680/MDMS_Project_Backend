@@ -28,8 +28,14 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Property<string>("Id")
                         .HasColumnType("text");
 
+                    b.Property<double?>("Consumption")
+                        .HasColumnType("double precision");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CustomerId")
+                        .HasColumnType("text");
 
                     b.Property<string>("Message")
                         .IsRequired()
@@ -38,6 +44,12 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Property<string>("MeterId")
                         .HasColumnType("text");
 
+                    b.Property<DateOnly?>("PeriodEnd")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("PeriodStart")
+                        .HasColumnType("date");
+
                     b.Property<string>("Severity")
                         .IsRequired()
                         .HasColumnType("text");
@@ -45,6 +57,9 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<double?>("Threshold")
+                        .HasColumnType("double precision");
 
                     b.Property<string>("Type")
                         .IsRequired()
@@ -59,9 +74,14 @@ namespace MDMS_PRoject_Backend.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("MeterId");
+                    b.HasIndex("CustomerId");
 
                     b.HasIndex("ZoneId");
+
+                    b.HasIndex("MeterId", "PeriodStart", "PeriodEnd")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Alerts_MeterId_PeriodStart_PeriodEnd")
+                        .HasFilter("\"MeterId\" IS NOT NULL AND \"PeriodStart\" IS NOT NULL AND \"PeriodEnd\" IS NOT NULL");
 
                     b.ToTable("Alerts");
                 });
@@ -891,6 +911,11 @@ namespace MDMS_PRoject_Backend.Migrations
 
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.Alert", b =>
                 {
+                    b.HasOne("MDMS_PRoject_Backend.Models.User", "Customer")
+                        .WithMany("Alerts")
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("MDMS_PRoject_Backend.Models.Meter", "Meter")
                         .WithMany("Alerts")
                         .HasForeignKey("MeterId")
@@ -901,6 +926,8 @@ namespace MDMS_PRoject_Backend.Migrations
                         .HasForeignKey("ZoneId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("Customer");
 
                     b.Navigation("Meter");
 
@@ -1142,6 +1169,8 @@ namespace MDMS_PRoject_Backend.Migrations
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.User", b =>
                 {
                     b.Navigation("AdministeredZone");
+
+                    b.Navigation("Alerts");
 
                     b.Navigation("AuditLogs");
 

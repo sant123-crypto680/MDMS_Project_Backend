@@ -180,6 +180,10 @@ public class ApplicationDbContext : DbContext
         modelBuilder.Entity<Alert>(entity =>
         {
             entity.HasKey(a => a.Id);
+            entity.HasIndex(a => new { a.MeterId, a.PeriodStart, a.PeriodEnd })
+                .IsUnique()
+                .HasDatabaseName("UX_Alerts_MeterId_PeriodStart_PeriodEnd")
+                .HasFilter("\"MeterId\" IS NOT NULL AND \"PeriodStart\" IS NOT NULL AND \"PeriodEnd\" IS NOT NULL");
 
             // Zone
             entity.HasOne(a => a.Zone)
@@ -191,6 +195,11 @@ public class ApplicationDbContext : DbContext
             entity.HasOne(a => a.Meter)
                   .WithMany(m => m.Alerts)
                   .HasForeignKey(a => a.MeterId)
+                  .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(a => a.Customer)
+                  .WithMany(u => u.Alerts)
+                  .HasForeignKey(a => a.CustomerId)
                   .OnDelete(DeleteBehavior.SetNull);
         });
 

@@ -77,6 +77,8 @@ Run the command consumer from the repository root with `dotnet run --project MDM
 
 Set `Billing:RatePerUnit` (or the `Billing__RatePerUnit` environment variable) to a positive decimal amount per kWh. The Docker Compose example reads this from `BILLING_RATE_PER_UNIT` and defaults to `5.00`. Generate one bill for a meter and calendar month with `POST /api/billing/generate`, passing `meterId` and `billingMonth` in `YYYY-MM` format. Only Enterprise and Zone Admin roles can generate bills; Zone Admin access is limited to the zone in the caller's token. Existing role-scoped `GET /api/bills` and `GET /api/bills/{id}` endpoints provide bill listing and details.
 
+Set `Alerts:HighConsumptionThreshold` (or the `Alerts__HighConsumptionThreshold` environment variable) to a positive kWh value. Bill generation creates one pending high-consumption alert when the monthly consumption is strictly greater than this threshold. `GET /api/alerts` returns alerts scoped to the caller: end users see their own meters' alerts, Zone Admins see their assigned zone, and Enterprise users see all zones.
+
 ## Docker Compose
 
 The Compose stack builds the Razor Pages web app from the sibling `MDMS_Project_RazorPages` folder, plus the API and Worker from this repository. Copy `.env.example` to `.env`, update the development-only values as needed, then run:

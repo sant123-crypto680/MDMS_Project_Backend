@@ -52,8 +52,9 @@ public class AlertService : IAlertService
         {
             var myUserId = caller.GetUserId();
             var myMeterIds = _context.Meters.Where(m => m.OwnerId == myUserId).Select(m => m.Id);
-            var myZoneId = caller.GetZoneId();
-            query = query.Where(a => (a.MeterId != null && myMeterIds.Contains(a.MeterId)) || a.ZoneId == myZoneId);
+            query = query.Where(a =>
+                a.CustomerId == myUserId ||
+                (a.MeterId != null && myMeterIds.Contains(a.MeterId)));
         }
 
         if (!string.IsNullOrEmpty(zoneId))   query = query.Where(a => a.ZoneId == zoneId);
@@ -85,10 +86,15 @@ public class AlertService : IAlertService
             ZoneId = a.ZoneId,
             ZoneName = a.ZoneName ?? (a.Zone != null ? a.Zone.Name : null),
             MeterId = a.MeterId,
+            CustomerId = a.CustomerId,
             Type = a.Type,
             Severity = a.Severity,
             Status = a.Status,
             Message = a.Message,
+            Consumption = a.Consumption,
+            Threshold = a.Threshold,
+            PeriodStart = a.PeriodStart,
+            PeriodEnd = a.PeriodEnd,
             CreatedAt = a.CreatedAt
         });
 
@@ -98,7 +104,7 @@ public class AlertService : IAlertService
         return await dtoQuery.ToListAsync();
     }
 
-    /// <summary>Returns a single alert DTO after confirming customer meter ownership or zone scope.</summary>
+    /// <summary>Returns a single alert DTO after confirming customer ownership or zone scope.</summary>
     public async Task<AlertDto> GetAlertByIdAsync(ClaimsPrincipal caller, string id)
     {
         var alert = await _context.Alerts.AsNoTracking()
@@ -114,7 +120,7 @@ public class AlertService : IAlertService
             var myUserId = caller.GetUserId();
             var ownsMeter = alert.MeterId != null &&
                             await _context.Meters.AnyAsync(m => m.Id == alert.MeterId && m.OwnerId == myUserId);
-            if (!ownsMeter && alert.ZoneId != caller.GetZoneId())
+            if (alert.CustomerId != myUserId && !ownsMeter)
                 throw new ForbiddenException("You do not have permission to view this alert.");
         }
 
@@ -131,12 +137,14 @@ public class AlertService : IAlertService
         var zone = await _context.Zones.FindAsync(targetZoneId)
             ?? throw new BusinessRuleException($"Zone '{targetZoneId}' not found.");
 
+        string? customerId = null;
         if (!string.IsNullOrWhiteSpace(request.MeterId))
         {
             var meter = await _context.Meters.AsNoTracking().FirstOrDefaultAsync(m => m.Id == request.MeterId)
                 ?? throw new BusinessRuleException($"Meter '{request.MeterId}' not found.");
             if (meter.ZoneId != targetZoneId)
                 throw new BusinessRuleException($"Meter '{request.MeterId}' does not belong to zone '{targetZoneId}'.");
+            customerId = meter.OwnerId;
         }
 
         var alert = new Alert
@@ -145,6 +153,7 @@ public class AlertService : IAlertService
             ZoneId = zone.Id,
             ZoneName = zone.Name,
             MeterId = request.MeterId,
+            CustomerId = customerId,
             Type = string.IsNullOrWhiteSpace(request.Type) ? "High consumption" : request.Type.Trim(),
             Severity = string.IsNullOrWhiteSpace(request.Severity) ? "Warning" : request.Severity.Trim(),
             Status = string.IsNullOrWhiteSpace(request.Status) ? "Pending" : request.Status.Trim(),
@@ -174,16 +183,19 @@ public class AlertService : IAlertService
             ? request.ZoneId
             : alert.ZoneId;
 
+        string? customerId = null;
         if (!string.IsNullOrWhiteSpace(request.MeterId))
         {
             var meter = await _context.Meters.AsNoTracking().FirstOrDefaultAsync(m => m.Id == request.MeterId)
                 ?? throw new BusinessRuleException($"Meter '{request.MeterId}' not found.");
             if (meter.ZoneId != targetZoneId)
                 throw new BusinessRuleException($"Meter '{request.MeterId}' does not belong to zone '{targetZoneId}'.");
+            customerId = meter.OwnerId;
         }
 
         alert.ZoneId = targetZoneId;
         alert.MeterId = request.MeterId;
+        alert.CustomerId = customerId;
         alert.Type = request.Type;
         alert.Severity = request.Severity;
         alert.Status = request.Status;

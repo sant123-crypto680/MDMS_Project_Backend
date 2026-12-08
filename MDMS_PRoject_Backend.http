@@ -69,3 +69,8 @@ Content-Type: application/json
 GET {{MDMS_PRoject_Backend_HostAddress}}/api/bills/{{billId}}/payments
 Authorization: Bearer {{ownerAccessToken}}
 Accept: application/json
+
+### List alerts permitted for the authenticated caller
+GET {{MDMS_PRoject_Backend_HostAddress}}/api/alerts
+Authorization: Bearer {{accessToken}}
+Accept: application/json

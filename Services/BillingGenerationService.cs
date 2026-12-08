@@ -19,6 +19,7 @@ public interface IBillingGenerationService
 public sealed class BillingGenerationService : IBillingGenerationService
 {
     private const string PeriodUniqueIndex = "IX_Bills_MeterId_PeriodStart_PeriodEnd";
+    private const string AlertPeriodUniqueIndex = "UX_Alerts_MeterId_PeriodStart_PeriodEnd";
     private readonly ApplicationDbContext _context;
     private readonly IConfiguration _configuration;
     private readonly IFixedTariffBillingCalculator _calculator;
@@ -91,6 +92,12 @@ public sealed class BillingGenerationService : IBillingGenerationService
             ?? throw new BusinessRuleException($"No meter reading exists during {request.BillingMonth}.");
 
         var calculation = _calculator.Calculate(openingReading, closingReading, tariffRate.Value);
+        var highConsumptionThreshold = _configuration.GetValue<double?>("Alerts:HighConsumptionThreshold");
+        if (!highConsumptionThreshold.HasValue ||
+            !double.IsFinite(highConsumptionThreshold.Value) ||
+            highConsumptionThreshold.Value <= 0)
+            throw new InvalidOperationException("Alerts:HighConsumptionThreshold must be configured as a positive value.");
+
         var bill = new Bill
         {
             Id = $"BILL-{periodStart:yyyyMM}-{Guid.NewGuid():N}"[..22],
@@ -111,9 +118,46 @@ public sealed class BillingGenerationService : IBillingGenerationService
             Status = "Unpaid"
         };
 
+        Alert? highConsumptionAlert = null;
+        if (calculation.Consumption > highConsumptionThreshold.Value &&
+            !await _context.Alerts.AnyAsync(
+                alert => alert.MeterId == meter.Id &&
+                         alert.PeriodStart == periodStart &&
+                         alert.PeriodEnd == periodEnd,
+                cancellationToken))
+        {
+            highConsumptionAlert = new Alert
+            {
+                Id = $"ALT-{Guid.NewGuid():N}"[..16],
+                ZoneId = meter.ZoneId,
+                MeterId = meter.Id,
+                CustomerId = meter.OwnerId,
+                Type = "High consumption",
+                Severity = "Warning",
+                Status = "Pending",
+                Message = $"Consumption for meter '{meter.Id}' was {calculation.Consumption} kWh, above the configured threshold of {highConsumptionThreshold.Value} kWh for {request.BillingMonth}.",
+                Consumption = calculation.Consumption,
+                Threshold = highConsumptionThreshold.Value,
+                PeriodStart = periodStart,
+                PeriodEnd = periodEnd,
+                CreatedAt = DateTime.UtcNow
+            };
+            _context.Alerts.Add(highConsumptionAlert);
+        }
+
         _context.Bills.Add(bill);
         try
         {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (
+            exception.InnerException is PostgresException
+            {
+                SqlState: PostgresErrorCodes.UniqueViolation,
+                ConstraintName: AlertPeriodUniqueIndex
+            } && highConsumptionAlert is not null)
+        {
+            _context.Entry(highConsumptionAlert).State = EntityState.Detached;
             await _context.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateException exception) when (
