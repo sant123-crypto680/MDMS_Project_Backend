@@ -155,8 +155,28 @@ builder.Services.AddAuthorization(options =>
         .Build();
 });
 
-// Configure OpenAPI (Native .NET 10 document generator)
-builder.Services.AddOpenApi();
+// Configure OpenAPI (Native .NET 10 document generator) with JWT Bearer Auth for Swagger UI
+builder.Services.AddOpenApi(options =>
+{
+    options.AddDocumentTransformer((document, context, cancellationToken) =>
+    {
+        document.Components ??= new Microsoft.OpenApi.OpenApiComponents();
+        document.Components.SecuritySchemes ??= new Dictionary<string, Microsoft.OpenApi.IOpenApiSecurityScheme>();
+        document.Components.SecuritySchemes["Bearer"] = new Microsoft.OpenApi.OpenApiSecurityScheme
+        {
+            Type = Microsoft.OpenApi.SecuritySchemeType.Http,
+            Scheme = "bearer",
+            BearerFormat = "JWT",
+            Description = "Enter your JWT access token (from POST /api/auth/login)."
+        };
+        document.Security ??= new List<Microsoft.OpenApi.OpenApiSecurityRequirement>();
+        document.Security.Add(new Microsoft.OpenApi.OpenApiSecurityRequirement
+        {
+            [new Microsoft.OpenApi.OpenApiSecuritySchemeReference("Bearer", document)] = new List<string>()
+        });
+        return Task.CompletedTask;
+    });
+});
 
 var app = builder.Build();
 

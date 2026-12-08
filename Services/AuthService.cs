@@ -54,12 +54,6 @@ public class AuthService : IAuthService
         if (user.Status.Equals("Deactivated", StringComparison.OrdinalIgnoreCase))
             throw new ForbiddenException("Your account is deactivated. Please contact an administrator.");
 
-        if (!string.IsNullOrWhiteSpace(request.Role) &&
-            !user.Role.Equals(request.Role.Trim(), StringComparison.OrdinalIgnoreCase))
-        {
-            throw new BusinessRuleException("Role does not match.");
-        }
-
         var hasher = new PasswordHasher<User>();
         var verifyResult = hasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
         if (verifyResult == PasswordVerificationResult.Failed)
@@ -206,7 +200,6 @@ public class AuthService : IAuthService
         return new AuthResponse
         {
             AccessToken = accessToken,
-            RefreshToken = refreshTokenString,
             AccessTokenExpiresAt = accessExpiresAt,
             User = user.ToDto()
         };
