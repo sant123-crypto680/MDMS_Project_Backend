@@ -36,10 +36,14 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
 
 // Configure CORS (restrict to configured FrontendBaseUrl in production, allow local dev)
 var configuredFrontendOrigin = builder.Configuration["FrontendBaseUrl"];
+
+// Configure CORS for frontend access (AllowCredentials is required for HttpOnly cookies)
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowAll", policy =>
     {
+
         if (!builder.Environment.IsDevelopment() && !string.IsNullOrWhiteSpace(configuredFrontendOrigin))
         {
             policy.WithOrigins(configuredFrontendOrigin.TrimEnd('/'))
@@ -52,6 +56,12 @@ builder.Services.AddCors(options =>
                   .AllowAnyMethod()
                   .AllowAnyHeader();
         }
+
+        policy.WithOrigins("http://localhost:5173", "https://localhost:5173")
+              .AllowAnyMethod()
+              .AllowAnyHeader()
+              .AllowCredentials();
+
     });
 });
 

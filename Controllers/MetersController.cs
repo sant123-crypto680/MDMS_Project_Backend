@@ -89,6 +89,7 @@ public class MetersController : ControllerBase
         return Ok(await _meters.BulkDeactivateAsync(User, request.Ids));
     }
 
+
     /// <summary>
     /// Permanently removes a meter record (Enterprise Admin only) and decrements related meter counts.
     /// </summary>
@@ -98,5 +99,29 @@ public class MetersController : ControllerBase
     {
         await _meters.DeleteMeterAsync(User, id);
         return NoContent();
+    [Authorize(Roles = "zone_admin,enterprise")] // Zone Admin (own zone) or Enterprise Admin can delete meters
+    [HttpDelete("{id}")]
+    public async Task<IActionResult> DeleteMeter(string id)
+    {
+        var meter = await _context.Meters.FindAsync(id);
+        if (meter == null) return NotFound(new { message = "Meter not found." });
+
+        // Zone Admin can only delete meters in their own assigned zone
+        if (User.IsInRole("zone_admin") && meter.ZoneId != User.FindFirstValue("ZoneId"))
+            return Forbid();
+
+        // Delete child records in foreign-key order so the meter can be deleted cleanly
+        var billIds = await _context.Bills.Where(b => b.MeterId == id).Select(b => b.Id).ToListAsync();
+        if (billIds.Count > 0)
+        {
+            await _context.Payments.Where(p => billIds.Contains(p.BillId)).ExecuteDeleteAsync();
+            await _context.Bills.Where(b => b.MeterId == id).ExecuteDeleteAsync();
+        }
+        await _context.MeterReadings.Where(r => r.MeterId == id).ExecuteDeleteAsync();
+
+        _context.Meters.Remove(meter);
+        await _context.SaveChangesAsync();
+        await _audit.LogAsync(User, "Deleted meter", $"Meter {meter.Id}");
+        return Ok(new { message = "Meter deleted successfully." });
     }
 }

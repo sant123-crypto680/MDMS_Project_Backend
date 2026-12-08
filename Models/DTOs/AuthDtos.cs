@@ -7,10 +7,12 @@ public class RefreshTokenRequest
 }
 
 // Response returned on successful login or token refresh (returns safe UserSummaryDto instead of EF entity)
+// Response returned on successful login or token refresh
+// Note: RefreshToken is NOT returned in JSON; it is sent only via HttpOnly cookie.
+
 public class AuthResponse
 {
     public string AccessToken { get; set; } = string.Empty;
-    public string RefreshToken { get; set; } = string.Empty;
     public DateTime AccessTokenExpiresAt { get; set; }
     public UserSummaryDto? User { get; set; }
 }
