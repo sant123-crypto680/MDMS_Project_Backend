@@ -109,36 +109,5 @@ public class UsersController : ControllerBase
     {
         await _users.DeleteUserAsync(User, id);
         return NoContent();
-    [Authorize(Roles = "zone_admin,enterprise")] // Zone Admin (own zone customers) or Enterprise Admin can delete users
-    [HttpDelete("{id}")]
-    public async Task<IActionResult> DeleteUser(string id)
-    {
-        var user = await _context.Users.FindAsync(id);
-        if (user == null) return NotFound(new { message = "Customer not found." });
-
-        // Zone Admin can only delete end_user customers inside their own assigned zone
-        if (User.IsInRole("zone_admin"))
-        {
-            var myZoneId = User.FindFirstValue("ZoneId");
-            if (user.ZoneId != myZoneId || user.Role != "end_user")
-                return Forbid();
-        }
-
-        try
-        {
-            // Delete child records in foreign-key order so the customer can be deleted cleanly
-            await _context.Payments.Where(p => p.UserId == id).ExecuteDeleteAsync();
-            await _context.Bills.Where(b => b.UserId == id).ExecuteDeleteAsync();
-            await _context.Meters.Where(m => m.OwnerId == id).ExecuteDeleteAsync();
-
-            _context.Users.Remove(user);
-            await _context.SaveChangesAsync();
-            await _audit.LogAsync(User, "Deleted user", $"User {user.Id} ({user.Email})");
-            return Ok(new { message = "Customer deleted successfully." });
-        }
-        catch (DbUpdateException)
-        {
-            return BadRequest(new { message = "Could not delete customer due to related records." });
-        }
     }
 }
