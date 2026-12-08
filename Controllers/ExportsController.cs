@@ -1,63 +1,67 @@
-using System.Security.Claims;
-using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Data;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
-// PHASE 2: CSV Export endpoints (with zone scoping and CSV formula-injection protection)
+/// <summary>
+/// Role-scoped CSV export endpoints protected against CSV formula injection (=, +, -, @).
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
 [Authorize(Roles = "zone_admin,enterprise")]
 public class ExportsController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
+    private readonly IDataTransferService _transfer;
+    private readonly IReportPdfService _reports;
 
-    public ExportsController(ApplicationDbContext context)
+    public ExportsController(IDataTransferService transfer, IReportPdfService reports)
     {
-        _context = context;
+        _transfer = transfer;
+        _reports = reports;
     }
 
-    // GET /api/exports/meters?status=&zoneId=
+    /// <summary>
+    /// Exports permitted meter records as a formula-safe CSV matching the caller's active filters and zone scope.
+    /// </summary>
     [HttpGet("meters")]
-    public async Task<IActionResult> ExportMeters([FromQuery] string? status, [FromQuery] string? zoneId)
+    public async Task<IActionResult> ExportMeters(
+        [FromQuery] string? status,
+        [FromQuery] string? zoneId,
+        [FromQuery] string? search)
     {
-        var query = _context.Meters.AsQueryable();
-
-        if (User.IsInRole("zone_admin"))
-        {
-            var myZoneId = User.FindFirstValue("ZoneId");
-            query = query.Where(m => m.ZoneId == myZoneId);
-        }
-        else if (!string.IsNullOrEmpty(zoneId))
-        {
-            query = query.Where(m => m.ZoneId == zoneId);
-        }
-
-        if (!string.IsNullOrEmpty(status))
-            query = query.Where(m => m.Status.ToLower() == status.ToLower());
-
-        var meters = await query.OrderBy(m => m.Id).ToListAsync();
-
-        var sb = new StringBuilder();
-        sb.AppendLine("Id,OwnerId,OwnerName,ZoneId,ZoneName,TariffCategory,Status,LastReading");
-        foreach (var m in meters)
-        {
-            sb.AppendLine($"{SafeCsv(m.Id)},{SafeCsv(m.OwnerId)},{SafeCsv(m.OwnerName)},{SafeCsv(m.ZoneId)},{SafeCsv(m.ZoneName)},{SafeCsv(m.TariffCategory)},{SafeCsv(m.Status)},{m.LastReading}");
-        }
-
-        return File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", "meters_export.csv");
+        var (bytes, fileName) = await _transfer.ExportMetersCsvAsync(User, status, zoneId, search);
+        return File(bytes, "text/csv", fileName);
     }
 
-    // Prevents Excel CSV formula injection (=, +, -, @)
-    private static string SafeCsv(string? value)
+    /// <summary>
+    /// Exports filtered audit log entries as a formula-safe CSV (Enterprise Admin only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
+    [HttpGet("audit-logs")]
+    public async Task<IActionResult> ExportAuditLogs(
+        [FromQuery] string? userId,
+        [FromQuery] string? action,
+        [FromQuery] string? resource,
+        [FromQuery] string? status,
+        [FromQuery] DateTime? from,
+        [FromQuery] DateTime? to)
     {
-        if (string.IsNullOrEmpty(value)) return "";
-        var clean = value.Replace("\"", "\"\"");
-        if (clean.StartsWith('=') || clean.StartsWith('+') || clean.StartsWith('-') || clean.StartsWith('@'))
-            clean = "'" + clean;
-        return $"\"{clean}\"";
+        var payload = await _reports.GenerateAuditLogsReportAsync(userId, action, resource, status, from, to, "csv");
+        return File(payload.FileBytes!, payload.ContentType, payload.FileName);
+    }
+
+    /// <summary>
+    /// Exports reading-derived zone consumption statistics as CSV for the caller's permitted zone and date range.
+    /// </summary>
+    [HttpGet("reports")]
+    public async Task<IActionResult> ExportConsumptionReportCsv(
+        [FromQuery] string? zoneId,
+        [FromQuery] DateTime? from,
+        [FromQuery] DateTime? to,
+        [FromQuery] List<string>? meterIds)
+    {
+        var payload = await _reports.GenerateZoneConsumptionReportAsync(User, zoneId, from, to, meterIds, "csv");
+        return File(payload.FileBytes!, payload.ContentType, payload.FileName);
     }
 }

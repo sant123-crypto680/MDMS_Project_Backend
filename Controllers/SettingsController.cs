@@ -1,66 +1,81 @@
-using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using MDMS_PRoject_Backend.Data;
+using MDMS_PRoject_Backend.Models.DTOs;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
-// PHASE 2: Profile & Notification Preferences API for the logged-in user
+/// <summary>
+/// Unified Settings API for personal profile/notification preferences, zone alert thresholds, and enterprise policies.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class SettingsController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
+    private readonly ISettingsService _settings;
 
-    public SettingsController(ApplicationDbContext context)
+    public SettingsController(ISettingsService settings)
     {
-        _context = context;
+        _settings = settings;
     }
 
-    // GET /api/settings/profile - Returns the logged-in user's own profile and notification preferences
+    /// <summary>
+    /// Returns the authenticated user's profile, language/theme preferences, and persisted email/SMS notification settings.
+    /// </summary>
     [HttpGet("profile")]
     public async Task<IActionResult> GetProfile()
     {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var user = await _context.Users.FindAsync(userId);
-        if (user == null) return NotFound();
-
-        return Ok(new
-        {
-            user.Id,
-            user.Name,
-            user.Email,
-            user.Phone,
-            user.Address,
-            user.Role,
-            user.ZoneId,
-            user.ZoneName,
-            user.NotificationPrefs
-        });
+        return Ok(await _settings.GetProfileAsync(User));
     }
 
-    // PUT /api/settings/profile - Updates only the logged-in user's permitted personal fields
+    /// <summary>
+    /// Updates the authenticated user's permitted personal details and notification preferences.
+    /// </summary>
     [HttpPut("profile")]
-    public async Task<IActionResult> UpdateProfile([FromBody] UpdateProfileRequest request)
+    public async Task<IActionResult> UpdateProfile([FromBody] UpdateProfileSettingsRequest request)
     {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var user = await _context.Users.FindAsync(userId);
-        if (user == null) return NotFound();
-
-        if (!string.IsNullOrWhiteSpace(request.Name)) user.Name = request.Name;
-        user.Phone = request.Phone;
-        user.Address = request.Address;
-        if (!string.IsNullOrWhiteSpace(request.NotificationPrefs))
-            user.NotificationPrefs = request.NotificationPrefs;
-
-        await _context.SaveChangesAsync();
+        await _settings.UpdateProfileAsync(User, request);
         return Ok(new { message = "Profile updated successfully." });
     }
-}
 
-public class UpdateProfileRequest
-{
-    public string? Name { get; set; }
-    public string? Phone { get; set; }
-    public string? Address { get; set; }
-    public string? NotificationPrefs { get; set; }
+    /// <summary>
+    /// Retrieves threshold and notification settings for the Zone Admin's assigned zone (or selected zone for Enterprise).
+    /// </summary>
+    [Authorize(Roles = "zone_admin,enterprise")]
+    [HttpGet("zone")]
+    public async Task<IActionResult> GetZoneSettings([FromQuery] string? zoneId)
+    {
+        return Ok(await _settings.GetZoneSettingsAsync(User, zoneId));
+    }
+
+    /// <summary>
+    /// Updates threshold and notification preferences for the permitted zone and writes an audit record.
+    /// </summary>
+    [Authorize(Roles = "zone_admin,enterprise")]
+    [HttpPut("zone")]
+    public async Task<IActionResult> UpdateZoneSettings([FromBody] UpdateZoneSettingsRequest request)
+    {
+        return Ok(await _settings.UpdateZoneSettingsAsync(User, request));
+    }
+
+    /// <summary>
+    /// Retrieves organization-wide Enterprise configuration settings (Enterprise Admin only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
+    [HttpGet("enterprise")]
+    public async Task<IActionResult> GetEnterpriseSettings()
+    {
+        return Ok(await _settings.GetEnterpriseSettingsAsync());
+    }
+
+    /// <summary>
+    /// Updates organization-wide retention, auto-logout, currency, language, and notification defaults (Enterprise only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
+    [HttpPut("enterprise")]
+    public async Task<IActionResult> UpdateEnterpriseSettings([FromBody] UpdateEnterpriseSettingsRequest request)
+    {
+        return Ok(await _settings.UpdateEnterpriseSettingsAsync(User, request));
+    }
 }

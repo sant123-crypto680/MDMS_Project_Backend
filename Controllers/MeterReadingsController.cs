@@ -1,23 +1,29 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Data;
-using MDMS_PRoject_Backend.Models;
-using MDMS_PRoject_Backend.Models.Common;
+using MDMS_PRoject_Backend.Models.DTOs;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
+/// <summary>
+/// Persisted meter reading history endpoints scoped strictly by customer ownership and zone assignment.
+/// Continuous telemetry ingestion belongs to Phase 3.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class MeterReadingsController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
+    private readonly ITariffService _tariffs;
 
-    public MeterReadingsController(ApplicationDbContext context)
+    public MeterReadingsController(ITariffService tariffs)
     {
-        _context = context;
+        _tariffs = tariffs;
     }
 
-    // GET /api/MeterReadings?meterId=&granularity=&from=&to=&page=1&pageSize=24
+    /// <summary>
+    /// Filters and paginates persisted meter readings by meter, granularity, and timestamp range within caller scope.
+    /// </summary>
     [HttpGet]
     public async Task<IActionResult> GetMeterReadings(
         [FromQuery] string? meterId,
@@ -27,71 +33,48 @@ public class MeterReadingsController : ControllerBase
         [FromQuery] int? page = null,
         [FromQuery] int pageSize = 24)
     {
-        var query = _context.MeterReadings.AsQueryable();
-
-        if (!string.IsNullOrEmpty(meterId))     query = query.Where(r => r.MeterId == meterId);
-        if (!string.IsNullOrEmpty(granularity)) query = query.Where(r => r.Granularity.ToLower() == granularity.ToLower());
-        if (from.HasValue)                      query = query.Where(r => r.Timestamp >= from.Value);
-        if (to.HasValue)                        query = query.Where(r => r.Timestamp <= to.Value);
-
-        query = query.OrderByDescending(r => r.Timestamp);
-
-        // ── Pagination (dual-mode, default pageSize=24 for hourly data) ──
-        if (page.HasValue)
-        {
-            int pg   = Math.Max(1, page.Value);
-            int size = Math.Clamp(pageSize, 1, 200);
-            int total = await query.CountAsync();
-            var items = await query.Skip((pg - 1) * size).Take(size).ToListAsync();
-            return Ok(new PagedResult<MeterReading> { Page = pg, PageSize = size, TotalCount = total, Items = items });
-        }
-
-        return Ok(await query.ToListAsync());
+        return Ok(await _tariffs.GetMeterReadingsAsync(User, meterId, granularity, from, to, page, pageSize));
     }
 
+    /// <summary>
+    /// Returns a single meter reading DTO after verifying owner/zone access to its meter.
+    /// </summary>
     [HttpGet("{id}")]
-    public async Task<ActionResult<MeterReading>> GetMeterReading(string id)
+    public async Task<ActionResult<MeterReadingDto>> GetMeterReading(string id)
     {
-        var reading = await _context.MeterReadings.FindAsync(id);
-        if (reading == null) return NotFound();
-        return reading;
+        return Ok(await _tariffs.GetMeterReadingByIdAsync(User, id));
     }
 
+    /// <summary>
+    /// Creates a meter reading entry (Enterprise maintenance only; live telemetry ingestion is Phase 3).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpPost]
-    public async Task<ActionResult<MeterReading>> CreateMeterReading(MeterReading reading)
+    public async Task<ActionResult<MeterReadingDto>> CreateMeterReading([FromBody] CreateMeterReadingRequest request)
     {
-        _context.MeterReadings.Add(reading);
-        await _context.SaveChangesAsync();
-        return CreatedAtAction(nameof(GetMeterReading), new { id = reading.Id }, reading);
+        var created = await _tariffs.CreateMeterReadingAsync(User, request);
+        return CreatedAtAction(nameof(GetMeterReading), new { id = created.Id }, created);
     }
 
+    /// <summary>
+    /// Updates an existing meter reading entry (Enterprise maintenance only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpPut("{id}")]
-    public async Task<IActionResult> UpdateMeterReading(string id, MeterReading reading)
+    public async Task<IActionResult> UpdateMeterReading(string id, [FromBody] CreateMeterReadingRequest request)
     {
-        if (id != reading.Id) return BadRequest("ID mismatch");
-
-        _context.Entry(reading).State = EntityState.Modified;
-        try
-        {
-            await _context.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!_context.MeterReadings.Any(e => e.Id == id)) return NotFound();
-            throw;
-        }
-
+        await _tariffs.UpdateMeterReadingAsync(User, id, request);
         return NoContent();
     }
 
+    /// <summary>
+    /// Deletes a meter reading entry (Enterprise maintenance only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteMeterReading(string id)
     {
-        var reading = await _context.MeterReadings.FindAsync(id);
-        if (reading == null) return NotFound();
-
-        _context.MeterReadings.Remove(reading);
-        await _context.SaveChangesAsync();
+        await _tariffs.DeleteMeterReadingAsync(User, id);
         return NoContent();
     }
 }

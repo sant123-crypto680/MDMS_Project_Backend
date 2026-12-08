@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using MDMS_PRoject_Backend.Data;
+using MDMS_PRoject_Backend.Middleware;
 using MDMS_PRoject_Backend.Services;
 using QuestPDF.Infrastructure;
 using Scalar.AspNetCore;
@@ -24,31 +25,85 @@ builder.Services.AddControllers()
         options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
     });
 
-// Configure PostgreSQL Database Context
+// Configure PostgreSQL Database Context & Validate Critical Secrets at Startup
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+if (string.IsNullOrWhiteSpace(connectionString) || connectionString.Contains("YOUR_DB_HOST", StringComparison.OrdinalIgnoreCase))
+{
+    throw new InvalidOperationException("Database ConnectionStrings:DefaultConnection must be configured via appsettings, environment variables, or user-secrets.");
+}
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseNpgsql(connectionString));
 
+// Configure CORS (restrict to configured FrontendBaseUrl in production, allow local dev)
+var configuredFrontendOrigin = builder.Configuration["FrontendBaseUrl"];
+
 // Configure CORS for frontend access (AllowCredentials is required for HttpOnly cookies)
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowAll", policy =>
     {
+
+        if (!builder.Environment.IsDevelopment() && !string.IsNullOrWhiteSpace(configuredFrontendOrigin))
+        {
+            policy.WithOrigins(configuredFrontendOrigin.TrimEnd('/'))
+                  .AllowAnyMethod()
+                  .AllowAnyHeader();
+        }
+        else
+        {
+            policy.AllowAnyOrigin()
+                  .AllowAnyMethod()
+                  .AllowAnyHeader();
+        }
+
         policy.WithOrigins("http://localhost:5173", "https://localhost:5173")
               .AllowAnyMethod()
               .AllowAnyHeader()
               .AllowCredentials();
+
     });
 });
 
-// Register TokenService for generating JWT access tokens and refresh tokens
+// Register TokenService, AuditService, EmailService & Application Services (Business Logic Layer)
 builder.Services.AddScoped<TokenService>();
-// PHASE 2: Register AuditService for automatic audit logging of admin actions
 builder.Services.AddScoped<AuditService>();
+builder.Services.AddScoped<IEmailService, EmailService>();
+builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddScoped<IZoneService, ZoneService>();
+builder.Services.AddScoped<IUserManagementService, UserManagementService>();
+builder.Services.AddScoped<IMeterService, MeterService>();
+builder.Services.AddScoped<IAlertService, AlertService>();
+builder.Services.AddScoped<IBillingQueryService, BillingQueryService>();
+builder.Services.AddScoped<ITariffService, TariffService>();
+builder.Services.AddScoped<IDashboardService, DashboardService>();
+builder.Services.AddScoped<IDataTransferService, DataTransferService>();
+builder.Services.AddScoped<INotificationService, NotificationService>();
+builder.Services.AddScoped<ISettingsService, SettingsService>();
+builder.Services.AddScoped<IUserStatsService, UserStatsService>();
+builder.Services.AddScoped<IAnalyticsService, AnalyticsService>();
+builder.Services.AddScoped<IReportPdfService, ReportPdfService>();
+builder.Services.AddScoped<IAdminOperationsService, AdminOperationsService>();
 
-// Configure JWT Bearer Authentication (runs on every request to validate Access Token)
+// Standardized RFC 7807 ProblemDetails error handling
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddProblemDetails();
+
+// Configure JWT Bearer Authentication and validate required JWT settings at startup
 var jwtSection = builder.Configuration.GetSection("Jwt");
-var jwtKey = Encoding.UTF8.GetBytes(jwtSection["Key"]!);
+var rawJwtKey = jwtSection["Key"];
+var jwtIssuer = jwtSection["Issuer"];
+var jwtAudience = jwtSection["Audience"];
+if (string.IsNullOrWhiteSpace(rawJwtKey) || Encoding.UTF8.GetByteCount(rawJwtKey) < 32 ||
+    string.IsNullOrWhiteSpace(jwtIssuer) || string.IsNullOrWhiteSpace(jwtAudience))
+{
+    throw new InvalidOperationException("Jwt:Key (>= 32 bytes), Jwt:Issuer, and Jwt:Audience must be configured.");
+}
+if (!builder.Environment.IsDevelopment() && rawJwtKey.Contains("REPLACE_WITH", StringComparison.OrdinalIgnoreCase))
+{
+    throw new InvalidOperationException("Default placeholder Jwt:Key cannot be used outside Development.");
+}
+var jwtKey = Encoding.UTF8.GetBytes(rawJwtKey);
 
 builder.Services.AddAuthentication(options =>
 {
@@ -105,6 +160,8 @@ builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
+app.UseExceptionHandler();
+
 // Configure the HTTP request pipeline.
 // Allow anonymous access to OpenAPI JSON so Swagger UI and Scalar UI can load /openapi/v1.json without a token
 app.MapOpenApi().AllowAnonymous();
@@ -121,7 +178,11 @@ app.MapScalarApiReference().AllowAnonymous();
 
 app.UseCors("AllowAll");
 
-app.UseHttpsRedirection();
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+    app.UseHttpsRedirection();
+}
 
 // 1st: Check and validate JWT Access Token on every incoming request
 app.UseAuthentication();
@@ -158,6 +219,6 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
-app.MapGet("/", () => "Backend Application is Running");
+app.MapGet("/", () => "Backend Application is Running").AllowAnonymous();
 
 app.Run();

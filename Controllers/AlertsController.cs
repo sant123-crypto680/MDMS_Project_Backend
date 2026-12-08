@@ -1,97 +1,93 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Data;
-using MDMS_PRoject_Backend.Models;
+using MDMS_PRoject_Backend.Models.Common;
+using MDMS_PRoject_Backend.Models.DTOs;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
+/// <summary>
+/// Manages operational meter/zone alerts with role- and zone-scoped read/write access.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class AlertsController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
+    private readonly IAlertService _alerts;
 
-    public AlertsController(ApplicationDbContext context)
+    public AlertsController(IAlertService alerts)
     {
-        _context = context;
+        _alerts = alerts;
     }
 
+    /// <summary>
+    /// Searches, filters, sorts, and paginates alerts on the server within the caller's permitted scope
+    /// (End-user: own meters/zone; Zone Admin: assigned zone; Enterprise: all zones).
+    /// </summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<Alert>>> GetAlerts(
+    public async Task<IActionResult> GetAlerts(
         [FromQuery] string? zoneId,
         [FromQuery] string? meterId,
         [FromQuery] string? severity,
-        [FromQuery] string? status)
+        [FromQuery] string? status,
+        [FromQuery] string? search,
+        [FromQuery] string? sortBy = "date_desc",
+        [FromQuery] int? page = null,
+        [FromQuery] int pageSize = 15)
     {
-        var query = _context.Alerts.Include(a => a.Zone).Include(a => a.Meter).AsQueryable();
-
-        if (!string.IsNullOrEmpty(zoneId))
-        {
-            query = query.Where(a => a.ZoneId == zoneId);
-        }
-        if (!string.IsNullOrEmpty(meterId))
-        {
-            query = query.Where(a => a.MeterId == meterId);
-        }
-        if (!string.IsNullOrEmpty(severity))
-        {
-            query = query.Where(a => a.Severity.ToLower() == severity.ToLower());
-        }
-        if (!string.IsNullOrEmpty(status))
-        {
-            query = query.Where(a => a.Status.ToLower() == status.ToLower());
-        }
-
-        return await query.OrderByDescending(a => a.CreatedAt).ToListAsync();
+        return Ok(await _alerts.GetAlertsAsync(User, zoneId, meterId, severity, status, search, sortBy, page, pageSize));
     }
 
+    /// <summary>
+    /// Returns a single alert by ID after verifying the caller owns the meter or manages its zone.
+    /// </summary>
     [HttpGet("{id}")]
-    public async Task<ActionResult<Alert>> GetAlert(string id)
+    public async Task<ActionResult<AlertDto>> GetAlert(string id)
     {
-        var alert = await _context.Alerts
-            .Include(a => a.Zone)
-            .Include(a => a.Meter)
-            .FirstOrDefaultAsync(a => a.Id == id);
-
-        if (alert == null) return NotFound();
-        return alert;
+        return Ok(await _alerts.GetAlertByIdAsync(User, id));
     }
 
+    /// <summary>
+    /// Creates a new alert record within the Zone Admin's assigned zone (or any zone for Enterprise) and writes an audit entry.
+    /// </summary>
+    [Authorize(Roles = "zone_admin,enterprise")]
     [HttpPost]
-    public async Task<ActionResult<Alert>> CreateAlert(Alert alert)
+    public async Task<ActionResult<AlertDto>> CreateAlert([FromBody] CreateAlertRequest request)
     {
-        _context.Alerts.Add(alert);
-        await _context.SaveChangesAsync();
-        return CreatedAtAction(nameof(GetAlert), new { id = alert.Id }, alert);
+        var created = await _alerts.CreateAlertAsync(User, request);
+        return CreatedAtAction(nameof(GetAlert), new { id = created.Id }, created);
     }
 
+    /// <summary>
+    /// Updates an existing alert after validating zone scope and meter-zone ownership; logs change to audit trail.
+    /// </summary>
+    [Authorize(Roles = "zone_admin,enterprise")]
     [HttpPut("{id}")]
-    public async Task<IActionResult> UpdateAlert(string id, Alert alert)
+    public async Task<IActionResult> UpdateAlert(string id, [FromBody] UpdateAlertRequest request)
     {
-        if (id != alert.Id) return BadRequest("ID mismatch");
-
-        _context.Entry(alert).State = EntityState.Modified;
-        try
-        {
-            await _context.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!_context.Alerts.Any(e => e.Id == id)) return NotFound();
-            throw;
-        }
-
+        await _alerts.UpdateAlertAsync(User, id, request);
         return NoContent();
     }
 
+    /// <summary>
+    /// Updates alert lifecycle status (Pending, Acknowledged, Resolved) within permitted zone scope and audits the transition.
+    /// </summary>
+    [Authorize(Roles = "zone_admin,enterprise")]
+    [HttpPatch("{id}/status")]
+    public async Task<IActionResult> UpdateAlertStatus(string id, [FromBody] StatusUpdateRequest request)
+    {
+        return Ok(await _alerts.UpdateAlertStatusAsync(User, id, request.Status));
+    }
+
+    /// <summary>
+    /// Permanently deletes an alert record (Enterprise Admin only) and logs the deletion.
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteAlert(string id)
     {
-        var alert = await _context.Alerts.FindAsync(id);
-        if (alert == null) return NotFound();
-
-        _context.Alerts.Remove(alert);
-        await _context.SaveChangesAsync();
+        await _alerts.DeleteAlertAsync(User, id);
         return NoContent();
     }
 }

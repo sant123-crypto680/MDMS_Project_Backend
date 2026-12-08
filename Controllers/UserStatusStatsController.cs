@@ -1,85 +1,72 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Data;
-using MDMS_PRoject_Backend.Models;
+using MDMS_PRoject_Backend.Models.DTOs;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
+/// <summary>
+/// Dynamically computes active vs. deactivated administrator and consumer counts per year (Enterprise Admin only).
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles = "enterprise")] // Only Enterprise Admin can view/edit user status stats
+[Authorize(Roles = "enterprise")]
 public class UserStatusStatsController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
+    private readonly IUserStatsService _stats;
 
-    public UserStatusStatsController(ApplicationDbContext context)
+    public UserStatusStatsController(IUserStatsService stats)
     {
-        _context = context;
+        _stats = stats;
     }
 
+    /// <summary>
+    /// Dynamically aggregates active vs. deactivated admin and consumer user counts from Users.JoinedOn and DeactivatedOn.
+    /// </summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<UserStatusStats>>> GetUserStatusStats(
+    public async Task<ActionResult<IEnumerable<UserStatusStatsDto>>> GetUserStatusStats(
         [FromQuery] int? year,
         [FromQuery] string? group)
     {
-        var query = _context.UserStatusStats.AsQueryable();
-
-        if (year.HasValue)
-        {
-            query = query.Where(s => s.Year == year.Value);
-        }
-        if (!string.IsNullOrEmpty(group))
-        {
-            query = query.Where(s => s.Group.ToLower() == group.ToLower());
-        }
-
-        return await query.OrderBy(s => s.Year).ToListAsync();
+        return Ok(await _stats.GetDynamicUserStatusStatsAsync(year, group));
     }
 
+    /// <summary>
+    /// Returns a stored user-status stat snapshot by ID.
+    /// </summary>
     [HttpGet("{id}")]
-    public async Task<ActionResult<UserStatusStats>> GetUserStatusStat(string id)
+    public async Task<ActionResult<UserStatusStatsDto>> GetUserStatusStat(string id)
     {
-        var stat = await _context.UserStatusStats.FindAsync(id);
-        if (stat == null) return NotFound();
-        return stat;
+        return Ok(await _stats.GetStatByIdAsync(id));
     }
 
+    /// <summary>
+    /// Creates a manual user-status stat record (Enterprise Admin only).
+    /// </summary>
     [HttpPost]
-    public async Task<ActionResult<UserStatusStats>> CreateUserStatusStat(UserStatusStats stat)
+    public async Task<ActionResult<UserStatusStatsDto>> CreateUserStatusStat([FromBody] UserStatusStatsDto stat)
     {
-        _context.UserStatusStats.Add(stat);
-        await _context.SaveChangesAsync();
-        return CreatedAtAction(nameof(GetUserStatusStat), new { id = stat.Id }, stat);
+        var created = await _stats.CreateStatAsync(stat);
+        return CreatedAtAction(nameof(GetUserStatusStat), new { id = created.Id }, created);
     }
 
+    /// <summary>
+    /// Updates a stored user-status stat record (Enterprise Admin only).
+    /// </summary>
     [HttpPut("{id}")]
-    public async Task<IActionResult> UpdateUserStatusStat(string id, UserStatusStats stat)
+    public async Task<IActionResult> UpdateUserStatusStat(string id, [FromBody] UserStatusStatsDto stat)
     {
-        if (id != stat.Id) return BadRequest("ID mismatch");
-
-        _context.Entry(stat).State = EntityState.Modified;
-        try
-        {
-            await _context.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!_context.UserStatusStats.Any(e => e.Id == id)) return NotFound();
-            throw;
-        }
-
+        await _stats.UpdateStatAsync(id, stat);
         return NoContent();
     }
 
+    /// <summary>
+    /// Deletes a stored user-status stat record (Enterprise Admin only).
+    /// </summary>
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteUserStatusStat(string id)
     {
-        var stat = await _context.UserStatusStats.FindAsync(id);
-        if (stat == null) return NotFound();
-
-        _context.UserStatusStats.Remove(stat);
-        await _context.SaveChangesAsync();
+        await _stats.DeleteStatAsync(id);
         return NoContent();
     }
 }

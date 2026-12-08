@@ -239,6 +239,41 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.ToTable("ConsumptionSeries");
                 });
 
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.DevMailMessage", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ActionLink")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("SentViaSmtp")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ToEmail")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("DevMailMessages");
+                });
+
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.EnterpriseSettings", b =>
                 {
                     b.Property<string>("Id")
@@ -393,6 +428,42 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("Notifications");
+                });
+
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.PasswordResetToken", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("UsedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("PasswordResetTokens");
                 });
 
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.Payment", b =>
@@ -552,11 +623,19 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Property<string>("Phone")
                         .HasColumnType("text");
 
+                    b.Property<string>("PreferredLanguage")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("Role")
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Theme")
                         .IsRequired()
                         .HasColumnType("text");
 
@@ -797,6 +876,17 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.PasswordResetToken", b =>
+                {
+                    b.HasOne("MDMS_PRoject_Backend.Models.User", "User")
+                        .WithMany("PasswordResetTokens")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.Payment", b =>
                 {
                     b.HasOne("MDMS_PRoject_Backend.Models.Bill", "Bill")
@@ -903,6 +993,8 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Navigation("Meters");
 
                     b.Navigation("Notifications");
+
+                    b.Navigation("PasswordResetTokens");
 
                     b.Navigation("Payments");
 

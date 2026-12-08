@@ -1,28 +1,32 @@
-using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Data;
-using MDMS_PRoject_Backend.Models;
-using MDMS_PRoject_Backend.Models.Common;
-using QuestPDF.Fluent;
-using QuestPDF.Helpers;
+using MDMS_PRoject_Backend.Models.DTOs;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
+/// <summary>
+/// Read-only Phase 2 bill lookup and PDF invoice download endpoints, plus Enterprise maintenance routes.
+/// Automatic tariff calculation belongs to Phase 3.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class BillsController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
+    private readonly IBillingQueryService _billing;
+    private readonly IReportPdfService _reports;
 
-    public BillsController(ApplicationDbContext context)
+    public BillsController(IBillingQueryService billing, IReportPdfService reports)
     {
-        _context = context;
+        _billing = billing;
+        _reports = reports;
     }
 
-    // GET /api/Bills?userId=&meterId=&zoneId=&billingMonth=&status=&sortBy=date_desc&page=1&pageSize=10
-    // If ?page is omitted → returns full list (backward compatible).
-    // If ?page is provided → returns PagedResult<Bill>.
+    /// <summary>
+    /// Searches, filters, sorts, and paginates bills on the server within the caller's role/zone/customer scope.
+    /// </summary>
+    // GET /api/Bills?userId=&meterId=&zoneId=&billingMonth=&status=&search=&minAmount=&maxAmount=&dueFrom=&dueTo=&sortBy=date_desc&page=1&pageSize=10
     [HttpGet]
     public async Task<IActionResult> GetBills(
         [FromQuery] string? userId,
@@ -30,181 +34,76 @@ public class BillsController : ControllerBase
         [FromQuery] string? zoneId,
         [FromQuery] string? billingMonth,
         [FromQuery] string? status,
+        [FromQuery] string? search,
+        [FromQuery] decimal? minAmount,
+        [FromQuery] decimal? maxAmount,
+        [FromQuery] DateTime? dueFrom,
+        [FromQuery] DateTime? dueTo,
         [FromQuery] string? sortBy = "date_desc",
         [FromQuery] int? page = null,
         [FromQuery] int pageSize = 10)
     {
-        var query = _context.Bills
-            .Include(b => b.User)
-            .Include(b => b.Meter)
-            .Include(b => b.Zone)
-            .AsQueryable();
-
-        if (!string.IsNullOrEmpty(userId))        query = query.Where(b => b.UserId == userId);
-        if (!string.IsNullOrEmpty(meterId))       query = query.Where(b => b.MeterId == meterId);
-        if (!string.IsNullOrEmpty(zoneId))        query = query.Where(b => b.ZoneId == zoneId);
-        if (!string.IsNullOrEmpty(billingMonth))  query = query.Where(b => b.BillingMonth == billingMonth);
-        if (!string.IsNullOrEmpty(status))        query = query.Where(b => b.Status.ToLower() == status.ToLower());
-
-        // ── Sorting ──
-        query = sortBy switch
-        {
-            "date_asc"    => query.OrderBy(b => b.BillingMonth),
-            "amount_desc" => query.OrderByDescending(b => b.Amount),
-            "amount_asc"  => query.OrderBy(b => b.Amount),
-            _             => query.OrderByDescending(b => b.BillingMonth)   // date_desc (default)
-        };
-
-        // ── Pagination (dual-mode) ──
-        if (page.HasValue)
-        {
-            int pg   = Math.Max(1, page.Value);
-            int size = Math.Clamp(pageSize, 1, 100);
-            int total = await query.CountAsync();
-            var items = await query.Skip((pg - 1) * size).Take(size).ToListAsync();
-            return Ok(new PagedResult<Bill> { Page = pg, PageSize = size, TotalCount = total, Items = items });
-        }
-
-        return Ok(await query.ToListAsync());
+        return Ok(await _billing.GetBillsAsync(User, userId, meterId, zoneId, billingMonth, status, search, minAmount, maxAmount, dueFrom, dueTo, sortBy, page, pageSize));
     }
 
-    // GET /api/Bills/user-summary/{userId}  — quick overview for end-user dashboard cards
+    /// <summary>
+    /// Returns latest bill, outstanding balance, and last payment summary for the specified user within caller permissions.
+    /// </summary>
     [HttpGet("user-summary/{userId}")]
     public async Task<IActionResult> GetUserBillSummary(string userId)
     {
-        var latestBill = await _context.Bills
-            .Where(b => b.UserId == userId)
-            .OrderByDescending(b => b.BillingMonth)
-            .FirstOrDefaultAsync();
-
-        if (latestBill == null)
-            return NotFound(new { message = $"No bills found for user '{userId}'." });
-
-        var primaryMeter = await _context.Meters
-            .Where(m => m.OwnerId == userId && m.IsPrimary)
-            .FirstOrDefaultAsync()
-            ?? await _context.Meters.Where(m => m.OwnerId == userId).FirstOrDefaultAsync();
-
-        var outstandingBalance = await _context.Bills
-            .Where(b => b.UserId == userId && b.Status != "Paid")
-            .SumAsync(b => b.Amount);
-
-        var lastPayment = await _context.Payments
-            .Where(p => p.UserId == userId && p.Status == "Success")
-            .OrderByDescending(p => p.PaidOn)
-            .FirstOrDefaultAsync();
-
-        return Ok(new
-        {
-            UserId                 = userId,
-            PrimaryMeterId         = primaryMeter?.Id,
-            CurrentConsumptionKwh  = latestBill.TotalUnits,
-            ThisMonthBillAmount    = latestBill.Amount,
-            DueDate                = latestBill.DueDate,
-            BillStatus             = latestBill.Status,
-            OutstandingBalance     = outstandingBalance,
-            LastPaymentAmount      = lastPayment?.AmountPaid,
-            LastPaymentDate        = lastPayment?.PaidOn
-        });
+        return Ok(await _billing.GetUserBillSummaryAsync(User, userId));
     }
 
-    // PHASE 2: GET /api/Bills/{id}/pdf - Generates a downloadable PDF invoice for a bill
+    /// <summary>
+    /// Generates and streams a downloadable PDF invoice for an existing bill including its stored daily breakdown.
+    /// </summary>
     [HttpGet("{id}/pdf")]
     public async Task<IActionResult> DownloadBillPdf(string id)
     {
-        var bill = await _context.Bills
-            .Include(b => b.User)
-            .Include(b => b.Meter)
-            .Include(b => b.Zone)
-            .FirstOrDefaultAsync(b => b.Id == id);
-
-        if (bill == null) return NotFound();
-
-        // Enforce ownership/zone scope so users cannot download another customer's bill PDF
-        if (User.IsInRole("end_user") && bill.UserId != User.FindFirstValue(ClaimTypes.NameIdentifier))
-            return Forbid();
-        if (User.IsInRole("zone_admin") && bill.ZoneId != User.FindFirstValue("ZoneId"))
-            return Forbid();
-
-        var pdfBytes = Document.Create(container =>
-        {
-            container.Page(page =>
-            {
-                page.Size(PageSizes.A4);
-                page.Margin(30);
-                page.Header().Text($"MDMS Electricity Bill - {bill.Id}").FontSize(18).Bold();
-                page.Content().PaddingVertical(15).Column(col =>
-                {
-                    col.Spacing(6);
-                    col.Item().Text($"Customer: {bill.User?.Name ?? bill.UserId}");
-                    col.Item().Text($"Zone: {bill.Zone?.Name ?? bill.ZoneId}");
-                    col.Item().Text($"Meter ID: {bill.MeterId}");
-                    col.Item().Text($"Billing Month: {bill.BillingMonth}");
-                    col.Item().Text($"Due Date: {bill.DueDate:yyyy-MM-dd}");
-                    col.Item().Text($"Units Consumed: {bill.TotalUnits} kWh");
-                    col.Item().Text($"Energy Charge: INR {bill.EnergyCharge}");
-                    col.Item().Text($"Fixed Charge: INR {bill.FixedCharge}");
-                    col.Item().Text($"Tax: INR {bill.TaxAmount}");
-                    col.Item().Text($"Total Amount: INR {bill.Amount}").Bold().FontSize(14);
-                    col.Item().Text($"Status: {bill.Status}");
-                });
-                page.Footer().AlignCenter().Text($"Generated on {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC");
-            });
-        }).GeneratePdf();
-
-        return File(pdfBytes, "application/pdf", $"{bill.Id}.pdf");
+        var (pdfBytes, fileName) = await _reports.GenerateBillPdfAsync(User, id);
+        return File(pdfBytes, "application/pdf", fileName);
     }
 
+    /// <summary>
+    /// Returns detailed bill DTO including stored daily breakdown and payment history within permitted scope.
+    /// </summary>
     [HttpGet("{id}")]
-    public async Task<ActionResult<Bill>> GetBill(string id)
+    public async Task<ActionResult<BillDto>> GetBill(string id)
     {
-        var bill = await _context.Bills
-            .Include(b => b.User)
-            .Include(b => b.Meter)
-            .Include(b => b.Zone)
-            .Include(b => b.BillDays)
-            .Include(b => b.Payments)
-            .FirstOrDefaultAsync(b => b.Id == id);
-
-        if (bill == null) return NotFound();
-        return bill;
+        return Ok(await _billing.GetBillByIdAsync(User, id));
     }
 
+    /// <summary>
+    /// Creates a bill record (Enterprise Admin maintenance only; live bill generation is Phase 3).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpPost]
-    public async Task<ActionResult<Bill>> CreateBill(Bill bill)
+    public async Task<ActionResult<BillDto>> CreateBill([FromBody] CreateBillRequest request)
     {
-        _context.Bills.Add(bill);
-        await _context.SaveChangesAsync();
-        return CreatedAtAction(nameof(GetBill), new { id = bill.Id }, bill);
+        var created = await _billing.CreateBillAsync(User, request);
+        return CreatedAtAction(nameof(GetBill), new { id = created.Id }, created);
     }
 
+    /// <summary>
+    /// Updates an existing bill record (Enterprise Admin maintenance only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpPut("{id}")]
-    public async Task<IActionResult> UpdateBill(string id, Bill bill)
+    public async Task<IActionResult> UpdateBill(string id, [FromBody] UpdateBillRequest request)
     {
-        if (id != bill.Id) return BadRequest("ID mismatch");
-
-        _context.Entry(bill).State = EntityState.Modified;
-        try
-        {
-            await _context.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!_context.Bills.Any(e => e.Id == id)) return NotFound();
-            throw;
-        }
-
+        await _billing.UpdateBillAsync(User, id, request);
         return NoContent();
     }
 
+    /// <summary>
+    /// Deletes a bill record (Enterprise Admin maintenance only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteBill(string id)
     {
-        var bill = await _context.Bills.FindAsync(id);
-        if (bill == null) return NotFound();
-
-        _context.Bills.Remove(bill);
-        await _context.SaveChangesAsync();
+        await _billing.DeleteBillAsync(User, id);
         return NoContent();
     }
 }

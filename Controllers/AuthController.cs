@@ -1,35 +1,38 @@
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Models;
 using MDMS_PRoject_Backend.Models.DTOs;
 using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
+/// <summary>
+/// Handles authentication, JWT access/refresh token issuance, logout revocation, password changes, and password reset workflows.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
 public class AuthController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
-    private readonly TokenService _tokenService;
-    private readonly IConfiguration _config;
+    private readonly IAuthService _auth;
 
-    public AuthController(ApplicationDbContext context, TokenService tokenService, IConfiguration config)
+    public AuthController(IAuthService auth)
     {
-        _context = context;
-        _tokenService = tokenService;
-        _config = config;
+        _auth = auth;
     }
 
-    // POST: api/Auth/login
-    // Public endpoint: verifies email, role, and password, then returns Access Token + Refresh Token
+    /// <summary>
+    /// Authenticates an active user with email/password (rejecting deactivated accounts) and returns a signed JWT + refresh token.
+    /// </summary>
     [AllowAnonymous]
     [HttpPost("login")]
     public async Task<ActionResult<AuthResponse>> Login([FromBody] LoginRequest request)
     {
+        return Ok(await _auth.LoginAsync(request));
+    }
+
+    /// <summary>
+    /// Rotates a valid, unrevoked refresh token for a fresh JWT access token and new refresh token.
+    /// </summary>
         // STEP 1: Check whether email exists
         var user = await _context.Users
             .FirstOrDefaultAsync(u => u.Email.ToLower() == request.Email.ToLower());
@@ -86,10 +89,19 @@ public class AuthController : ControllerBase
 
     // POST: api/Auth/refresh
     // Public endpoint: reads Refresh Token from HttpOnly cookie and issues a new Access Token + rotated cookie
+
     [AllowAnonymous]
     [HttpPost("refresh")]
     public async Task<ActionResult<AuthResponse>> Refresh()
     {
+
+        return Ok(await _auth.RefreshAsync(request));
+    }
+
+    /// <summary>
+    /// Revokes the caller's active refresh token on logout so it cannot be reused.
+    /// </summary>
+
         var incomingToken = Request.Cookies["refreshToken"];
 
         if (string.IsNullOrWhiteSpace(incomingToken))
@@ -151,6 +163,14 @@ public class AuthController : ControllerBase
     [HttpPost("logout")]
     public async Task<IActionResult> Logout()
     {
+        await _auth.LogoutAsync(User, request);
+        return Ok(new { message = "Logged out successfully" });
+    }
+
+    /// <summary>
+    /// Allows an authenticated user to change their own password after verifying their current password and password policy.
+    /// </summary>
+
         var incomingToken = Request.Cookies["refreshToken"];
         if (!string.IsNullOrWhiteSpace(incomingToken))
         {
@@ -190,25 +210,29 @@ public class AuthController : ControllerBase
     [HttpPost("change-password")]
     public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 5)
-        {
-            return BadRequest(new { message = "New password must be at least 5 characters long." });
-        }
-
-        var userId = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
-        var user = await _context.Users.FindAsync(userId);
-        if (user == null) return NotFound(new { message = "User not found." });
-
-        var hasher = new PasswordHasher<User>();
-        var verify = hasher.VerifyHashedPassword(user, user.PasswordHash, request.CurrentPassword);
-        if (verify == PasswordVerificationResult.Failed)
-        {
-            return BadRequest(new { message = "Current password is incorrect." });
-        }
-
-        user.PasswordHash = hasher.HashPassword(user, request.NewPassword);
-        await _context.SaveChangesAsync();
-
+        await _auth.ChangePasswordAsync(User, request);
         return Ok(new { message = "Password changed successfully." });
+    }
+
+    /// <summary>
+    /// Generates a single-use expiring reset link and dispatches an email if an active account exists (without leaking email existence).
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("forgot-password")]
+    public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest request)
+    {
+        await _auth.ForgotPasswordAsync(request);
+        return Ok(new { message = "Check your email. If an account exists, a password reset link has been sent (valid for 30 minutes)." });
+    }
+
+    /// <summary>
+    /// Validates a single-use password reset/setup token, sets the new password, marks the token used, and revokes active refresh tokens.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("reset-password")]
+    public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequest request)
+    {
+        await _auth.ResetPasswordAsync(request);
+        return Ok(new { message = "Password has been reset successfully. You can now log in." });
     }
 }

@@ -1,75 +1,73 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Data;
-using MDMS_PRoject_Backend.Models;
+using MDMS_PRoject_Backend.Models.DTOs;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
+/// <summary>
+/// Tariff unit slab management endpoints. Readable by authenticated users; writes restricted to Enterprise Admin.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class TariffSlabsController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
+    private readonly ITariffService _tariffs;
 
-    public TariffSlabsController(ApplicationDbContext context)
+    public TariffSlabsController(ITariffService tariffs)
     {
-        _context = context;
+        _tariffs = tariffs;
     }
 
+    /// <summary>
+    /// Lists tariff slabs ordered by starting unit, optionally filtered by parent tariffId.
+    /// </summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<TariffSlab>>> GetTariffSlabs([FromQuery] string? tariffId)
+    public async Task<ActionResult<IEnumerable<TariffSlabDto>>> GetTariffSlabs([FromQuery] string? tariffId)
     {
-        var query = _context.TariffSlabs.AsQueryable();
-        if (!string.IsNullOrEmpty(tariffId))
-        {
-            query = query.Where(s => s.TariffId == tariffId);
-        }
-        return await query.ToListAsync();
+        return Ok(await _tariffs.GetTariffSlabsAsync(tariffId));
     }
 
+    /// <summary>
+    /// Returns a specific tariff slab DTO by ID.
+    /// </summary>
     [HttpGet("{id}")]
-    public async Task<ActionResult<TariffSlab>> GetTariffSlab(string id)
+    public async Task<ActionResult<TariffSlabDto>> GetTariffSlab(string id)
     {
-        var slab = await _context.TariffSlabs.FindAsync(id);
-        if (slab == null) return NotFound();
-        return slab;
+        return Ok(await _tariffs.GetTariffSlabByIdAsync(id));
     }
 
+    /// <summary>
+    /// Creates a new tariff slab (Enterprise Admin only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpPost]
-    public async Task<ActionResult<TariffSlab>> CreateTariffSlab(TariffSlab slab)
+    public async Task<ActionResult<TariffSlabDto>> CreateTariffSlab([FromBody] CreateTariffSlabRequest request)
     {
-        _context.TariffSlabs.Add(slab);
-        await _context.SaveChangesAsync();
-        return CreatedAtAction(nameof(GetTariffSlab), new { id = slab.Id }, slab);
+        var created = await _tariffs.CreateTariffSlabAsync(User, request);
+        return CreatedAtAction(nameof(GetTariffSlab), new { id = created.Id }, created);
     }
 
+    /// <summary>
+    /// Updates an existing tariff slab (Enterprise Admin only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpPut("{id}")]
-    public async Task<IActionResult> UpdateTariffSlab(string id, TariffSlab slab)
+    public async Task<IActionResult> UpdateTariffSlab(string id, [FromBody] CreateTariffSlabRequest request)
     {
-        if (id != slab.Id) return BadRequest("ID mismatch");
-
-        _context.Entry(slab).State = EntityState.Modified;
-        try
-        {
-            await _context.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!_context.TariffSlabs.Any(e => e.Id == id)) return NotFound();
-            throw;
-        }
-
+        await _tariffs.UpdateTariffSlabAsync(User, id, request);
         return NoContent();
     }
 
+    /// <summary>
+    /// Deletes a tariff slab (Enterprise Admin only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteTariffSlab(string id)
     {
-        var slab = await _context.TariffSlabs.FindAsync(id);
-        if (slab == null) return NotFound();
-
-        _context.TariffSlabs.Remove(slab);
-        await _context.SaveChangesAsync();
+        await _tariffs.DeleteTariffSlabAsync(User, id);
         return NoContent();
     }
 }

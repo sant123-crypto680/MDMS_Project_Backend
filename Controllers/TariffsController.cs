@@ -1,70 +1,73 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MDMS_PRoject_Backend.Data;
-using MDMS_PRoject_Backend.Models;
+using MDMS_PRoject_Backend.Models.DTOs;
+using MDMS_PRoject_Backend.Services;
 
 namespace MDMS_PRoject_Backend.Controllers;
 
+/// <summary>
+/// Tariff schedule and slab reference endpoints. Readable by authenticated users; modifications restricted to Enterprise Admin.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
 public class TariffsController : ControllerBase
 {
-    private readonly ApplicationDbContext _context;
+    private readonly ITariffService _tariffs;
 
-    public TariffsController(ApplicationDbContext context)
+    public TariffsController(ITariffService tariffs)
     {
-        _context = context;
+        _tariffs = tariffs;
     }
 
+    /// <summary>
+    /// Lists all tariff categories along with their rate slabs.
+    /// </summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<Tariff>>> GetTariffs()
+    public async Task<ActionResult<IEnumerable<TariffDto>>> GetTariffs()
     {
-        return await _context.Tariffs.Include(t => t.Slabs).ToListAsync();
+        return Ok(await _tariffs.GetTariffsAsync());
     }
 
+    /// <summary>
+    /// Returns a specific tariff schedule and its slabs by ID.
+    /// </summary>
     [HttpGet("{id}")]
-    public async Task<ActionResult<Tariff>> GetTariff(string id)
+    public async Task<ActionResult<TariffDto>> GetTariff(string id)
     {
-        var tariff = await _context.Tariffs.Include(t => t.Slabs).FirstOrDefaultAsync(t => t.Id == id);
-        if (tariff == null) return NotFound();
-        return tariff;
+        return Ok(await _tariffs.GetTariffByIdAsync(id));
     }
 
+    /// <summary>
+    /// Creates a new tariff category (Enterprise Admin only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpPost]
-    public async Task<ActionResult<Tariff>> CreateTariff(Tariff tariff)
+    public async Task<ActionResult<TariffDto>> CreateTariff([FromBody] CreateTariffRequest request)
     {
-        _context.Tariffs.Add(tariff);
-        await _context.SaveChangesAsync();
-        return CreatedAtAction(nameof(GetTariff), new { id = tariff.Id }, tariff);
+        var created = await _tariffs.CreateTariffAsync(User, request);
+        return CreatedAtAction(nameof(GetTariff), new { id = created.Id }, created);
     }
 
+    /// <summary>
+    /// Updates tariff category details (Enterprise Admin only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpPut("{id}")]
-    public async Task<IActionResult> UpdateTariff(string id, Tariff tariff)
+    public async Task<IActionResult> UpdateTariff(string id, [FromBody] CreateTariffRequest request)
     {
-        if (id != tariff.Id) return BadRequest("ID mismatch");
-
-        _context.Entry(tariff).State = EntityState.Modified;
-        try
-        {
-            await _context.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!_context.Tariffs.Any(e => e.Id == id)) return NotFound();
-            throw;
-        }
-
+        await _tariffs.UpdateTariffAsync(User, id, request);
         return NoContent();
     }
 
+    /// <summary>
+    /// Deletes a tariff category (Enterprise Admin only).
+    /// </summary>
+    [Authorize(Roles = "enterprise")]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteTariff(string id)
     {
-        var tariff = await _context.Tariffs.FindAsync(id);
-        if (tariff == null) return NotFound();
-
-        _context.Tariffs.Remove(tariff);
-        await _context.SaveChangesAsync();
+        await _tariffs.DeleteTariffAsync(User, id);
         return NoContent();
     }
 }
