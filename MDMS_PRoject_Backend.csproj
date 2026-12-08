@@ -8,6 +8,9 @@
 
   <ItemGroup>
     <Compile Remove="MDMS.Worker/**/*.cs" />
+    <Compile Remove="Tests/**/*.cs" />
+    <Content Remove="MDMS.Worker/**;Tests/**" />
+    <None Remove="MDMS.Worker/**;Tests/**" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.14" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.14" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.4" />

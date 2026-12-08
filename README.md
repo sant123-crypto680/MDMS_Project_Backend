@@ -84,12 +84,93 @@ Set `Alerts:HighConsumptionThreshold` (or the `Alerts__HighConsumptionThreshold`
 The Compose stack builds the Razor Pages web app from the sibling `MDMS_Project_RazorPages` folder, plus the API and Worker from this repository. Copy `.env.example` to `.env`, update the development-only values as needed, then run:
 
 ```bash
-docker compose up --build
+docker compose up --build -d
 ```
 
 The web app is available at `http://localhost:8080` and the API at `http://localhost:5178`. PostgreSQL and RabbitMQ are reachable between services by the `postgres` and `rabbitmq` hostnames. The API applies EF migrations and seeds demo data before its healthcheck passes; the Worker starts after the API is healthy.
 
 Swagger UI is served at `/swagger` and Scalar UI at `/scalar/v1`.
+
+### Compose environment variables
+
+Compose reads `.env` from the repository root. Start from the example file and keep real or personal values in the ignored `.env` file:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+The `.env.example` values are for a local demo only. Set or review these variables in `.env`:
+
+- `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`: PostgreSQL database and login.
+- `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS`: RabbitMQ login used by the API and Worker.
+- `JWT_KEY`: signing key for local JWTs; replace it with a strong secret outside a local demo.
+- `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_ACCESS_TOKEN_EXPIRATION_MINUTES`, `JWT_REFRESH_TOKEN_EXPIRATION_DAYS`: JWT validation and token lifetime settings.
+- `BILLING_RATE_PER_UNIT`, `ALERT_HIGH_CONSUMPTION_THRESHOLD`: fixed billing rate and high-consumption alert threshold.
+- `WEB_PORT`, `API_PORT`: host ports for the web app and API.
+- `MDMS_WORKER_PING_ALWAYS_FAIL`, `MDMS_WORKER_PING_FAIL_METER_IDS`: optional Worker demo switches for simulating ping failures; unset/false and empty by default.
+
+The Compose file supplies the container connection strings and RabbitMQ host, exchange, queue, and routing-key settings. When running the API or Worker outside Compose, set `ConnectionStrings__DefaultConnection` and the `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD`, `RABBITMQ_VIRTUAL_HOST`, `RABBITMQ_EXCHANGE`, `RABBITMQ_QUEUE`, and `RABBITMQ_ROUTING_KEY` environment variables. The API also reads `Jwt__Key`, `Jwt__Issuer`, `Jwt__Audience`, `Billing__RatePerUnit`, `Alerts__HighConsumptionThreshold`, and `FrontendBaseUrl`. SMTP settings are optional and use the `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password`, `Smtp__FromAddress`, and `Smtp__EnableSsl` configuration keys.
+
+Start, inspect, and stop the stack from the repository root:
+
+```powershell
+docker compose up --build -d
+docker compose ps
+docker compose logs -f api worker
+docker compose down
+```
+
+`docker compose down` stops and removes the containers but preserves the named PostgreSQL volume. Do not add `-v` unless you intend to delete the local database. To use the example file without creating `.env`, pass `--env-file .env.example` to each `docker compose` command.
+
+### Tests
+
+Run the backend tests from the repository root:
+
+```powershell
+dotnet test Tests\MDMS.Tests\MDMS.Tests.csproj
+```
+
+The tests use an in-memory SQLite database and cover fixed-tariff calculation, duplicate billing periods, alert-threshold boundaries, mock payment success/failure and duplicate-payment prevention, bulk command validation/creation, and Worker handling of duplicate completed messages.
+
+### Bulk command demo
+
+With the stack healthy and the Worker ping-failure switches left off, this PowerShell demo logs in as the Enterprise user, submits one `Ping`, polls its summary until processing ends, then prints the per-meter result:
+
+```powershell
+$baseUrl = 'http://localhost:5178'
+$login = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/Auth/login" `
+    -ContentType 'application/json' `
+    -Body (@{ email = 'rajesh.enterprise@mdms.com'; password = '12345' } | ConvertTo-Json)
+$headers = @{ Authorization = "Bearer $($login.accessToken)" }
+
+$request = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/meter-commands/bulk" `
+    -Headers $headers -ContentType 'application/json' `
+    -Body (@{ type = 'Ping'; meterIds = @('MTR-1001') } | ConvertTo-Json)
+$requestId = $request.requestId
+$deadline = (Get-Date).AddSeconds(30)
+
+do {
+    $summary = Invoke-RestMethod -Method Get -Uri "$baseUrl/api/meter-commands/$requestId" -Headers $headers
+    $activeCount = 0
+    foreach ($status in @('Pending', 'Queued', 'Processing')) {
+        $count = $summary.statusCounts.$status
+        if ($null -ne $count) { $activeCount += $count }
+    }
+    if ($activeCount -eq 0) { break }
+    if ((Get-Date) -ge $deadline) { throw "Timed out waiting for command request $requestId" }
+    Start-Sleep -Seconds 1
+} while ($true)
+
+$commands = Invoke-RestMethod -Method Get -Uri "$baseUrl/api/meter-commands/$requestId/commands" -Headers $headers
+$commands | ConvertTo-Json -Depth 6
+if (@($commands | Where-Object { $_.status -ne 'Succeeded' }).Count -gt 0) {
+    throw "The demo command did not succeed; inspect its error and the Worker logs."
+}
+```
+
+The returned `requestId` can also be used with `GET /api/meter-commands/{requestId}` for status counts or `GET /api/meter-commands/{requestId}/commands` for individual command results. For a `LatestReading` demo, use `type = 'LatestReading'`. Bulk requests are available to Enterprise and Zone Admin users; Zone Admins are restricted to meters in their token's zone.
+
+For billing, an Enterprise or Zone Admin can generate a bill with `POST /api/billing/generate` and a JSON body such as `{"meterId":"MTR-1001","billingMonth":"YYYY-MM"}` (replace `YYYY-MM` with the target calendar month). Choose a month with stored readings and no existing bill for that meter; duplicate meter-period bills return `409 Conflict`. Bill owners can list their bills at `GET /api/bills`, view payment history at `GET /api/bills/{billId}/payments`, and submit a mock payment to `POST /api/bills/{billId}/payments/mock` with a body such as `{"method":"UPI","simulateSuccess":true}`. Available method labels are `UPI`, `Card`, and `NetBanking`; no card or account data is accepted. `GET /api/alerts` returns alerts within the caller's user/zone scope.
 
 ---
 
