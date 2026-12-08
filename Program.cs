@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using MDMS_PRoject_Backend.Data;
+using MDMS_PRoject_Backend.Application.BulkCommands;
+using MDMS_PRoject_Backend.Infrastructure.Messaging;
 using MDMS_PRoject_Backend.Middleware;
 using MDMS_PRoject_Backend.Services;
 using QuestPDF.Infrastructure;
@@ -84,6 +86,8 @@ builder.Services.AddScoped<IUserStatsService, UserStatsService>();
 builder.Services.AddScoped<IAnalyticsService, AnalyticsService>();
 builder.Services.AddScoped<IReportPdfService, ReportPdfService>();
 builder.Services.AddScoped<IAdminOperationsService, AdminOperationsService>();
+builder.Services.AddScoped<IBulkCommandService, BulkCommandService>();
+builder.Services.AddSingleton<IBulkCommandPublisher, RabbitMqBulkCommandPublisher>();
 
 // Standardized RFC 7807 ProblemDetails error handling
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();

@@ -32,6 +32,8 @@ public class ApplicationDbContext : DbContext
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
     // Stores local email previews when SMTP is unconfigured in Development
     public DbSet<DevMailMessage> DevMailMessages => Set<DevMailMessage>();
+    public DbSet<BulkCommandRequest> BulkCommandRequests => Set<BulkCommandRequest>();
+    public DbSet<MeterCommand> MeterCommands => Set<MeterCommand>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -235,5 +237,22 @@ public class ApplicationDbContext : DbContext
 
         // 15. DevMailMessage table
         modelBuilder.Entity<DevMailMessage>().HasKey(m => m.Id);
+
+        modelBuilder.Entity<BulkCommandRequest>(entity =>
+        {
+            entity.HasKey(r => r.Id);
+            entity.HasIndex(r => r.ZoneId);
+            entity.HasMany(r => r.Commands)
+                  .WithOne(c => c.Request)
+                  .HasForeignKey(c => c.RequestId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<MeterCommand>(entity =>
+        {
+            entity.HasKey(c => c.Id);
+            entity.HasIndex(c => new { c.RequestId, c.Status });
+            entity.HasIndex(c => c.MeterId);
+        });
     }
 }

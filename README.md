@@ -58,6 +58,19 @@ dotnet ef database update
 dotnet run
 ```
 
+### Bulk meter commands
+
+The bulk command API publishes persistent messages to RabbitMQ. Configure the broker with environment variables:
+
+- `RABBITMQ_HOST`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD` (required)
+- `RABBITMQ_PORT` (default `5672`)
+- `RABBITMQ_VIRTUAL_HOST` (default `/`)
+- `RABBITMQ_EXCHANGE` (default `mdms.meter-commands`)
+- `RABBITMQ_QUEUE` (default `mdms.meter-commands`)
+- `RABBITMQ_ROUTING_KEY` (default `meter.command`)
+
+The API declares a durable direct exchange and queue, binds the configured routing key, and waits for publisher confirmation for each command.
+
 Swagger UI is served at `/swagger` and Scalar UI at `/scalar/v1`.
 
 ---

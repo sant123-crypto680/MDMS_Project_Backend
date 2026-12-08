@@ -193,6 +193,32 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.ToTable("BillDays");
                 });
 
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.BulkCommandRequest", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RequestedByUserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ZoneId")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ZoneId");
+
+                    b.ToTable("BulkCommandRequests");
+                });
+
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.ConsumptionSeries", b =>
                 {
                     b.Property<string>("Id")
@@ -362,6 +388,60 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.HasIndex("ZoneId");
 
                     b.ToTable("Meters");
+                });
+
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.MeterCommand", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text");
+
+                    b.Property<string>("MeterId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ProcessingAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("QueuedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Result")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MeterId");
+
+                    b.HasIndex("RequestId", "Status");
+
+                    b.ToTable("MeterCommands");
                 });
 
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.MeterReading", b =>
@@ -854,6 +934,17 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Navigation("Zone");
                 });
 
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.MeterCommand", b =>
+                {
+                    b.HasOne("MDMS_PRoject_Backend.Models.BulkCommandRequest", "Request")
+                        .WithMany("Commands")
+                        .HasForeignKey("RequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Request");
+                });
+
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.MeterReading", b =>
                 {
                     b.HasOne("MDMS_PRoject_Backend.Models.Meter", "Meter")
@@ -964,6 +1055,11 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Navigation("BillDays");
 
                     b.Navigation("Payments");
+                });
+
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.BulkCommandRequest", b =>
+                {
+                    b.Navigation("Commands");
                 });
 
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.Meter", b =>
