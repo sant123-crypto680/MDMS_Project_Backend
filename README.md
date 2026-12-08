@@ -71,6 +71,18 @@ The bulk command API publishes persistent messages to RabbitMQ. Configure the br
 
 The API declares a durable direct exchange and queue, binds the configured routing key, and waits for publisher confirmation for each command.
 
+Run the command consumer from the repository root with `dotnet run --project MDMS.Worker`. Configure the database with `ConnectionStrings__DefaultConnection` and RabbitMQ with the variables listed above. Set `MDMS_WORKER_PING_ALWAYS_FAIL=true` to simulate failed pings for every meter, or set `MDMS_WORKER_PING_FAIL_METER_IDS` to a comma-separated list of meter IDs to fail selectively. Transient command failures are retried up to three attempts.
+
+## Docker Compose
+
+The Compose stack builds the Razor Pages web app from the sibling `MDMS_Project_RazorPages` folder, plus the API and Worker from this repository. Copy `.env.example` to `.env`, update the development-only values as needed, then run:
+
+```bash
+docker compose up --build
+```
+
+The web app is available at `http://localhost:8080` and the API at `http://localhost:5178`. PostgreSQL and RabbitMQ are reachable between services by the `postgres` and `rabbitmq` hostnames. The API applies EF migrations and seeds demo data before its healthcheck passes; the Worker starts after the API is healthy.
+
 Swagger UI is served at `/swagger` and Scalar UI at `/scalar/v1`.
 
 ---

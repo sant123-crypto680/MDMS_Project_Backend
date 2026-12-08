@@ -223,6 +223,7 @@ using (var scope = app.Services.CreateScope())
     try
     {
         var context = services.GetRequiredService<ApplicationDbContext>();
+        context.Database.Migrate();
         
         // If database currently has the old small starter seed (< 40 users), upgrade to the full Phase 1 dataset
         if (context.Users.Count() < 40)
@@ -240,6 +241,7 @@ using (var scope = app.Services.CreateScope())
     {
         var logger = services.GetRequiredService<ILogger<Program>>();
         logger.LogError(ex, "An error occurred while initializing or seeding the database.");
+        throw;
     }
 }
 
