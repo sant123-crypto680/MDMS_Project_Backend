@@ -18,6 +18,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<Bill> Bills => Set<Bill>();
     public DbSet<BillDay> BillDays => Set<BillDay>();
     public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
     public DbSet<MeterReading> MeterReadings => Set<MeterReading>();
     public DbSet<ConsumptionSeries> ConsumptionSeries => Set<ConsumptionSeries>();
     public DbSet<Alert> Alerts => Set<Alert>();
@@ -149,6 +150,20 @@ public class ApplicationDbContext : DbContext
                   .WithMany(u => u.Payments)
                   .HasForeignKey(p => p.UserId)
                   .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<PaymentTransaction>(entity =>
+        {
+            entity.HasKey(payment => payment.Id);
+            entity.Property(payment => payment.Amount).HasPrecision(18, 2);
+            entity.HasIndex(payment => payment.BillId)
+                .IsUnique()
+                .HasDatabaseName("UX_PaymentTransactions_BillId_Succeeded")
+                .HasFilter("\"Status\" = 'Succeeded'");
+            entity.HasOne(payment => payment.Bill)
+                .WithMany(bill => bill.PaymentTransactions)
+                .HasForeignKey(payment => payment.BillId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         // 8. MeterReading relationships

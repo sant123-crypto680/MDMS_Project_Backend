@@ -1,6 +1,8 @@
 @MDMS_PRoject_Backend_HostAddress = http://localhost:5178
 @accessToken = replace-with-access-token-from-login
+@ownerAccessToken = replace-with-bill-owner-access-token
 @billId = replace-with-generated-bill-id
+@unpaidBillId = replace-with-an-unpaid-bill-id
 
 ### Log in with an Enterprise or Zone Admin account and copy its access token
 POST {{MDMS_PRoject_Backend_HostAddress}}/api/Auth/login
@@ -41,4 +43,29 @@ Accept: application/json
 ### Get a bill; end users can retrieve only their own
 GET {{MDMS_PRoject_Backend_HostAddress}}/api/bills/{{billId}}
 Authorization: Bearer {{accessToken}}
+Accept: application/json
+
+### Log in as the bill owner before making payments
+POST {{MDMS_PRoject_Backend_HostAddress}}/api/bills/{{billId}}/payments/mock
+Authorization: Bearer {{ownerAccessToken}}
+Content-Type: application/json
+
+{
+  "method": "UPI",
+  "simulateSuccess": true
+}
+
+### Simulate failed payment on another unpaid bill
+POST {{MDMS_PRoject_Backend_HostAddress}}/api/bills/{{unpaidBillId}}/payments/mock
+Authorization: Bearer {{ownerAccessToken}}
+Content-Type: application/json
+
+{
+  "method": "Card",
+  "simulateSuccess": false
+}
+
+### View payment history (bill owner only)
+GET {{MDMS_PRoject_Backend_HostAddress}}/api/bills/{{billId}}/payments
+Authorization: Bearer {{ownerAccessToken}}
 Accept: application/json

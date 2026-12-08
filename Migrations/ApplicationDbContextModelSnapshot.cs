@@ -595,6 +595,44 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.ToTable("Payments");
                 });
 
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.PaymentTransaction", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("BillId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("Timestamp")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BillId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PaymentTransactions_BillId_Succeeded")
+                        .HasFilter("\"Status\" = 'Succeeded'");
+
+                    b.ToTable("PaymentTransactions");
+                });
+
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.RefreshToken", b =>
                 {
                     b.Property<string>("Id")
@@ -1007,6 +1045,17 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.PaymentTransaction", b =>
+                {
+                    b.HasOne("MDMS_PRoject_Backend.Models.Bill", "Bill")
+                        .WithMany("PaymentTransactions")
+                        .HasForeignKey("BillId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Bill");
+                });
+
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.RefreshToken", b =>
                 {
                     b.HasOne("MDMS_PRoject_Backend.Models.User", "User")
@@ -1063,6 +1112,8 @@ namespace MDMS_PRoject_Backend.Migrations
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.Bill", b =>
                 {
                     b.Navigation("BillDays");
+
+                    b.Navigation("PaymentTransactions");
 
                     b.Navigation("Payments");
                 });

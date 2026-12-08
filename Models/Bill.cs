@@ -55,4 +55,6 @@ public class Bill
 
     [JsonIgnore]
     public ICollection<Payment> Payments { get; set; } = new List<Payment>();
+
+    public ICollection<PaymentTransaction> PaymentTransactions { get; set; } = new List<PaymentTransaction>();
 }

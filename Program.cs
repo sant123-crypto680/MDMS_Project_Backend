@@ -80,6 +80,7 @@ builder.Services.AddScoped<IAlertService, AlertService>();
 builder.Services.AddScoped<IBillingQueryService, BillingQueryService>();
 builder.Services.AddScoped<IBillingGenerationService, BillingGenerationService>();
 builder.Services.AddSingleton<IFixedTariffBillingCalculator, FixedTariffBillingCalculator>();
+builder.Services.AddScoped<IMockPaymentService, MockPaymentService>();
 builder.Services.AddScoped<ITariffService, TariffService>();
 builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddScoped<IDataTransferService, DataTransferService>();
