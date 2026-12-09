@@ -46,57 +46,62 @@ public sealed class MockPaymentService : IMockPaymentService
             supported => string.Equals(supported, request.Method?.Trim(), StringComparison.OrdinalIgnoreCase))
             ?? throw new BusinessRuleException("Method must be UPI, Card, or NetBanking.");
 
-        await using var dbTransaction = await _context.Database.BeginTransactionAsync(cancellationToken);
-
-        var bill = await _context.Bills.AsNoTracking()
-            .FirstOrDefaultAsync(b => b.Id == billId && b.UserId == ownerId, cancellationToken)
-            ?? throw new NotFoundException($"Bill '{billId}' not found.");
-
-        if (bill.Status == "Paid" ||
-            await _context.PaymentTransactions.AnyAsync(
-                payment => payment.BillId == billId && payment.Status == "Succeeded",
-                cancellationToken))
-        {
-            throw new ConflictException($"Bill '{billId}' has already been paid.");
-        }
-
-        var timestamp = DateTime.UtcNow;
-        var status = request.SimulateSuccess ? "Succeeded" : "Failed";
-        var billRowsUpdated = request.SimulateSuccess
-            ? await _context.Bills
-                .Where(b => b.Id == billId && b.UserId == ownerId && b.Status != "Paid")
-                .ExecuteUpdateAsync(
-                    updates => updates
-                        .SetProperty(b => b.Status, "Paid")
-                        .SetProperty(b => b.PaidOn, timestamp),
-                    cancellationToken)
-            : await _context.Bills
-                .Where(b => b.Id == billId && b.UserId == ownerId && b.Status != "Paid")
-                .ExecuteUpdateAsync(
-                    updates => updates
-                        .SetProperty(b => b.Status, "Unpaid")
-                        .SetProperty(b => b.PaidOn, (DateTime?)null),
-                    cancellationToken);
-
-        if (request.SimulateSuccess && billRowsUpdated == 0)
-            throw new ConflictException($"Bill '{billId}' has already been paid.");
-
-        var payment = new PaymentTransaction
-        {
-            Id = Guid.NewGuid().ToString("N"),
-            BillId = bill.Id,
-            Reference = $"MOCK-{Guid.NewGuid():N}",
-            Amount = bill.Amount,
-            Method = method,
-            Status = status,
-            Timestamp = timestamp
-        };
-
-        _context.PaymentTransactions.Add(payment);
         try
         {
-            await _context.SaveChangesAsync(cancellationToken);
-            await dbTransaction.CommitAsync(cancellationToken);
+            var strategy = _context.Database.CreateExecutionStrategy();
+            return await strategy.ExecuteAsync(async () =>
+            {
+                await using var dbTransaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+
+                var bill = await _context.Bills.AsNoTracking()
+                    .FirstOrDefaultAsync(b => b.Id == billId && b.UserId == ownerId, cancellationToken)
+                    ?? throw new NotFoundException($"Bill '{billId}' not found.");
+
+                if (bill.Status == "Paid" ||
+                    await _context.PaymentTransactions.AnyAsync(
+                        payment => payment.BillId == billId && payment.Status == "Succeeded",
+                        cancellationToken))
+                {
+                    throw new ConflictException($"Bill '{billId}' has already been paid.");
+                }
+
+                var timestamp = DateTime.UtcNow;
+                var status = request.SimulateSuccess ? "Succeeded" : "Failed";
+                var billRowsUpdated = request.SimulateSuccess
+                    ? await _context.Bills
+                        .Where(b => b.Id == billId && b.UserId == ownerId && b.Status != "Paid")
+                        .ExecuteUpdateAsync(
+                            updates => updates
+                                .SetProperty(b => b.Status, "Paid")
+                                .SetProperty(b => b.PaidOn, timestamp),
+                            cancellationToken)
+                    : await _context.Bills
+                        .Where(b => b.Id == billId && b.UserId == ownerId && b.Status != "Paid")
+                        .ExecuteUpdateAsync(
+                            updates => updates
+                                .SetProperty(b => b.Status, "Unpaid")
+                                .SetProperty(b => b.PaidOn, (DateTime?)null),
+                            cancellationToken);
+
+                if (request.SimulateSuccess && billRowsUpdated == 0)
+                    throw new ConflictException($"Bill '{billId}' has already been paid.");
+
+                var payment = new PaymentTransaction
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    BillId = bill.Id,
+                    Reference = $"MOCK-{Guid.NewGuid():N}",
+                    Amount = bill.Amount,
+                    Method = method,
+                    Status = status,
+                    Timestamp = timestamp
+                };
+
+                _context.PaymentTransactions.Add(payment);
+                await _context.SaveChangesAsync(cancellationToken);
+                await dbTransaction.CommitAsync(cancellationToken);
+                return payment.ToResponse();
+            });
         }
         catch (DbUpdateException exception) when (
             exception.InnerException is PostgresException
@@ -108,7 +113,6 @@ public sealed class MockPaymentService : IMockPaymentService
             throw new ConflictException($"Bill '{billId}' has already been paid.");
         }
 
-        return payment.ToResponse();
     }
 
     public async Task<IReadOnlyList<PaymentTransactionResponse>> GetHistoryAsync(

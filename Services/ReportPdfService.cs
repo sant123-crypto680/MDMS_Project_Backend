@@ -91,6 +91,8 @@ public class ReportPdfService : IReportPdfService
             throw new ForbiddenException("You do not have permission to download this bill PDF.");
 
         var orderedDays = bill.BillDays.OrderBy(d => d.Date).ToList();
+        if (orderedDays.Count == 0)
+            orderedDays = await BillDayBuilder.BuildAsync(_context, bill);
 
         var pdfBytes = Document.Create(container =>
         {
@@ -133,7 +135,7 @@ public class ReportPdfService : IReportPdfService
 
                     if (orderedDays.Count > 0)
                     {
-                        col.Item().PaddingTop(8).Text("Stored Daily Breakdown (BillDays)").FontSize(11).Bold();
+                        col.Item().PaddingTop(8).Text("Daily Breakdown").FontSize(11).Bold();
                         col.Item().Table(table =>
                         {
                             table.ColumnsDefinition(c =>

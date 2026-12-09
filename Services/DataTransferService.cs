@@ -107,18 +107,21 @@ public class DataTransferService : IDataTransferService
 
         if (!preview && validRows.Count > 0)
         {
-            await using var tx = await _context.Database.BeginTransactionAsync();
-            _context.Users.AddRange(validRows);
-            await _context.SaveChangesAsync();
-
-            foreach (var importedUser in validRows)
+            await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
             {
-                var (_, setupLink) = await _tokenService.CreateActionTokenAsync(_context, importedUser.Id, "setup", expiryMinutes: 1440);
-                await _emailService.SendAccountSetupEmailAsync(importedUser.Email, importedUser.Name, importedUser.Role, importedUser.ZoneName, setupLink);
-            }
+                await using var tx = await _context.Database.BeginTransactionAsync();
+                _context.Users.AddRange(validRows);
+                await _context.SaveChangesAsync();
 
-            await _audit.LogAsync(caller, "Imported customers CSV", $"{validRows.Count} customers imported");
-            await tx.CommitAsync();
+                foreach (var importedUser in validRows)
+                {
+                    var (_, setupLink) = await _tokenService.CreateActionTokenAsync(_context, importedUser.Id, "setup", expiryMinutes: 1440);
+                    await _emailService.SendAccountSetupEmailAsync(importedUser.Email, importedUser.Name, importedUser.Role, importedUser.ZoneName, setupLink);
+                }
+
+                await _audit.LogAsync(caller, "Imported customers CSV", $"{validRows.Count} customers imported");
+                await tx.CommitAsync();
+            });
         }
 
         return new
@@ -221,18 +224,23 @@ public class DataTransferService : IDataTransferService
 
         if (!preview && validRows.Count > 0)
         {
-            await using var tx = await _context.Database.BeginTransactionAsync();
-            _context.Meters.AddRange(validRows);
+            var ownerMeterCounts = ownersById.ToDictionary(pair => pair.Key, pair => pair.Value.MeterCount);
+            var zoneMeterCounts = zonesById.ToDictionary(pair => pair.Key, pair => pair.Value.TotalMeters);
+            await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+            {
+                await using var tx = await _context.Database.BeginTransactionAsync();
+                _context.Meters.AddRange(validRows);
 
-            foreach (var grp in validRows.GroupBy(m => m.OwnerId))
-                ownersById[grp.Key].MeterCount += grp.Count();
+                foreach (var grp in validRows.GroupBy(m => m.OwnerId))
+                    ownersById[grp.Key].MeterCount = ownerMeterCounts[grp.Key] + grp.Count();
 
-            foreach (var grp in validRows.GroupBy(m => m.ZoneId))
-                zonesById[grp.Key].TotalMeters += grp.Count();
+                foreach (var grp in validRows.GroupBy(m => m.ZoneId))
+                    zonesById[grp.Key].TotalMeters = zoneMeterCounts[grp.Key] + grp.Count();
 
-            await _context.SaveChangesAsync();
-            await _audit.LogAsync(caller, "Imported meters CSV", $"{validRows.Count} meters imported");
-            await tx.CommitAsync();
+                await _context.SaveChangesAsync();
+                await _audit.LogAsync(caller, "Imported meters CSV", $"{validRows.Count} meters imported");
+                await tx.CommitAsync();
+            });
         }
 
         return new

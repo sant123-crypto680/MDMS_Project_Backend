@@ -7,6 +7,7 @@ using MDMS_PRoject_Backend.Data;
 using MDMS_PRoject_Backend.Middleware;
 using MDMS_PRoject_Backend.Models;
 using MDMS_PRoject_Backend.Models.DTOs;
+using MDMS_PRoject_Backend.Utils;
 using Npgsql;
 
 namespace MDMS_PRoject_Backend.Services;
@@ -145,6 +146,7 @@ public sealed class BillingGenerationService : IBillingGenerationService
             _context.Alerts.Add(highConsumptionAlert);
         }
 
+        bill.BillDays = await BillDayBuilder.BuildAsync(_context, bill, cancellationToken);
         _context.Bills.Add(bill);
         try
         {

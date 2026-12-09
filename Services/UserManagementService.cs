@@ -175,12 +175,11 @@ public class UserManagementService : IUserManagementService
                 ?? throw new BusinessRuleException($"Zone '{targetZoneId}' not found.");
             zoneName = zone.Name;
         }
-        else if (targetRole != "enterprise")
+        else if (targetRole != "enterprise" &&
+                 !(caller.IsEnterprise() && targetRole == "zone_admin"))
         {
             throw new BusinessRuleException("ZoneId is required for Zone Admins and Customers.");
         }
-
-        await using var tx = await _context.Database.BeginTransactionAsync();
 
         var user = new User
         {
@@ -197,15 +196,21 @@ public class UserManagementService : IUserManagementService
             JoinedOn = DateTime.UtcNow
         };
         user.PasswordHash = new PasswordHasher<User>().HashPassword(user, Guid.NewGuid().ToString("N"));
+        var setupLink = string.Empty;
 
-        _context.Users.Add(user);
-        await _context.SaveChangesAsync();
+        await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            _context.Users.Add(user);
+            await _context.SaveChangesAsync();
 
-        var (_, setupLink) = await _tokenService.CreateActionTokenAsync(_context, user.Id, "setup", expiryMinutes: 1440);
+            (_, setupLink) = await _tokenService.CreateActionTokenAsync(_context, user.Id, "setup", expiryMinutes: 1440);
+
+            await _audit.LogAsync(caller, "Created user", $"User {user.Id} ({user.Role})");
+            await tx.CommitAsync();
+        });
+
         await _emailService.SendAccountSetupEmailAsync(user.Email, user.Name, user.Role, user.ZoneName, setupLink);
-
-        await _audit.LogAsync(caller, "Created user", $"User {user.Id} ({user.Role})");
-        await tx.CommitAsync();
 
         return user.ToDto();
     }

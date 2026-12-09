@@ -149,8 +149,6 @@ public class MeterService : IMeterService
         var tariff = await _context.Tariffs.FindAsync(request.TariffId)
             ?? throw new BusinessRuleException($"Tariff '{request.TariffId}' not found.");
 
-        await using var tx = await _context.Database.BeginTransactionAsync();
-
         var meter = new Meter
         {
             Id = meterId,
@@ -167,14 +165,20 @@ public class MeterService : IMeterService
             LastReadingAt = DateTime.UtcNow,
             InstalledOn = DateTime.UtcNow
         };
+        var initialOwnerMeterCount = owner.MeterCount;
+        var initialZoneMeterCount = zone.TotalMeters;
 
-        _context.Meters.Add(meter);
-        owner.MeterCount += 1;
-        zone.TotalMeters += 1;
+        await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            _context.Meters.Add(meter);
+            owner.MeterCount = initialOwnerMeterCount + 1;
+            zone.TotalMeters = initialZoneMeterCount + 1;
 
-        await _context.SaveChangesAsync();
-        await _audit.LogAsync(caller, "Created meter", $"Meter {meter.Id} (Owner {owner.Id})");
-        await tx.CommitAsync();
+            await _context.SaveChangesAsync();
+            await _audit.LogAsync(caller, "Created meter", $"Meter {meter.Id} (Owner {owner.Id})");
+            await tx.CommitAsync();
+        });
 
         return meter.ToDto();
     }

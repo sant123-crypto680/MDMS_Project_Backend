@@ -292,6 +292,26 @@ public class BillingQueryService : IBillingQueryService
     /// <summary>Lists daily usage breakdowns filtered by caller ownership/zone scope.</summary>
     public async Task<List<BillDayDto>> GetBillDaysAsync(ClaimsPrincipal caller, string? billId)
     {
+        if (!string.IsNullOrEmpty(billId))
+        {
+            var bill = await _context.Bills.AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Id == billId);
+            if (bill is null)
+                throw new NotFoundException($"Bill '{billId}' not found.");
+            if (!caller.CanAccessUser(bill.UserId, bill.ZoneId))
+                throw new ForbiddenException("You do not have permission to view this bill.");
+
+            var storedDays = await _context.BillDays.AsNoTracking()
+                .Where(day => day.BillId == billId)
+                .OrderBy(day => day.Date)
+                .ToListAsync();
+            if (storedDays.Count > 0)
+                return storedDays.Select(day => day.ToDto()).ToList();
+
+            var rebuiltDays = await BillDayBuilder.BuildAsync(_context, bill);
+            return rebuiltDays.Select(day => day.ToDto()).ToList();
+        }
+
         var query = _context.BillDays.AsNoTracking().Include(d => d.Bill).AsQueryable();
 
         if (caller.IsEndUser())
