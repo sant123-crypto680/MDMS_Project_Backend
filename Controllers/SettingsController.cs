@@ -30,7 +30,7 @@ public class SettingsController : ControllerBase
     }
 
     /// <summary>
-    /// Updates the authenticated user's permitted personal details and notification preferences.
+    /// Updates the authenticated user's notification preferences. Contact details are administrator-managed.
     /// </summary>
     [HttpPut("profile")]
     public async Task<IActionResult> UpdateProfile([FromBody] UpdateProfileSettingsRequest request)

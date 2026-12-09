@@ -57,16 +57,27 @@ public class SettingsService : ISettingsService
         };
     }
 
-    /// <summary>Updates permitted personal details and notification preferences for the authenticated user and logs the update.</summary>
+    /// <summary>Updates notification preferences for the authenticated user and logs the update.</summary>
     public async Task UpdateProfileAsync(ClaimsPrincipal caller, UpdateProfileSettingsRequest request)
     {
         var userId = caller.GetUserId();
         var user = await _context.Users.FindAsync(userId)
             ?? throw new NotFoundException("User profile not found.");
 
-        if (!string.IsNullOrWhiteSpace(request.Name)) user.Name = request.Name.Trim();
-        user.Phone = request.Phone;
-        user.Address = request.Address;
+        if (!string.IsNullOrWhiteSpace(request.Email))
+        {
+            var email = request.Email.Trim();
+            if (!email.Contains('@'))
+                throw new BusinessRuleException("A valid email address is required.");
+
+            var emailInUse = await _context.Users.AnyAsync(u =>
+                u.Id != userId && u.Email.ToLower() == email.ToLower());
+            if (emailInUse)
+                throw new BusinessRuleException("That email address is already in use.");
+
+            user.Email = email;
+        }
+
         if (!string.IsNullOrWhiteSpace(request.NotificationPrefs)) user.NotificationPrefs = request.NotificationPrefs;
         if (!string.IsNullOrWhiteSpace(request.PreferredLanguage)) user.PreferredLanguage = request.PreferredLanguage;
         if (!string.IsNullOrWhiteSpace(request.Theme)) user.Theme = request.Theme;

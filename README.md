@@ -49,13 +49,11 @@ dotnet user-secrets set "Smtp:EnableSsl" "true"
 
 ## Database Migrations & Running Locally
 
-```bash
-# Restore and apply all EF Core migrations to PostgreSQL
+```powershell
 dotnet restore
-dotnet ef database update
-
-# Run the Web API (also auto-migrates and seeds Phase 1/2 sample data on startup)
-dotnet run
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+docker compose up -d postgres rabbitmq api worker
+dotnet run --launch-profile http
 ```
 
 ### Bulk meter commands
@@ -71,7 +69,7 @@ The bulk command API publishes persistent messages to RabbitMQ. Configure the br
 
 The API declares a durable direct exchange and queue, binds the configured routing key, and waits for publisher confirmation for each command.
 
-Run the command consumer from the repository root with `dotnet run --project MDMS.Worker`. Configure the database with `ConnectionStrings__DefaultConnection` and RabbitMQ with the variables listed above. Set `MDMS_WORKER_PING_ALWAYS_FAIL=true` to simulate failed pings for every meter, or set `MDMS_WORKER_PING_FAIL_METER_IDS` to a comma-separated list of meter IDs to fail selectively. Transient command failures are retried up to three attempts.
+For local API runs, use the Docker Compose Worker (`docker compose up -d postgres rabbitmq api worker`) so it shares the same PostgreSQL database and RabbitMQ queue as the terminal API. The Development API loads local settings from `.env`; container environment values override them. Set `MDMS_WORKER_PING_ALWAYS_FAIL=true` to simulate failed pings for every meter, or set `MDMS_WORKER_PING_FAIL_METER_IDS` to a comma-separated list of meter IDs to fail selectively. Transient command failures are retried up to three attempts.
 
 ### Fixed-tariff billing
 
@@ -87,7 +85,14 @@ The Compose stack builds the Razor Pages web app from the sibling `MDMS_Project_
 docker compose up --build -d
 ```
 
-The web app is available at `http://localhost:8080` and the API at `http://localhost:5178`. PostgreSQL and RabbitMQ are reachable between services by the `postgres` and `rabbitmq` hostnames. The API applies EF migrations and seeds demo data before its healthcheck passes; the Worker starts after the API is healthy.
+The Razor Pages repository also includes a Compose entry point that includes this stack, so the same command works from either repository directory:
+
+```powershell
+Set-Location ..\MDMS_Project_RazorPages
+docker compose up --build -d
+```
+
+The Docker web app is available at `http://localhost:5136` and the Docker API at `http://localhost:5178`. The terminal API uses `http://localhost:5181`; the terminal Razor Pages app uses `http://localhost:5137`. Both terminal apps connect to the same Compose PostgreSQL and RabbitMQ services through host ports `5433` and `5673`. PostgreSQL and RabbitMQ are reachable between containers by the `postgres` and `rabbitmq` hostnames.
 
 Swagger UI is served at `/swagger` and Scalar UI at `/scalar/v1`.
 
@@ -109,7 +114,7 @@ The `.env.example` values are for a local demo only. Set or review these variabl
 - `WEB_PORT`, `API_PORT`: host ports for the web app and API.
 - `MDMS_WORKER_PING_ALWAYS_FAIL`, `MDMS_WORKER_PING_FAIL_METER_IDS`: optional Worker demo switches for simulating ping failures; unset/false and empty by default.
 
-The Compose file supplies the container connection strings and RabbitMQ host, exchange, queue, and routing-key settings. When running the API or Worker outside Compose, set `ConnectionStrings__DefaultConnection` and the `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD`, `RABBITMQ_VIRTUAL_HOST`, `RABBITMQ_EXCHANGE`, `RABBITMQ_QUEUE`, and `RABBITMQ_ROUTING_KEY` environment variables. The API also reads `Jwt__Key`, `Jwt__Issuer`, `Jwt__Audience`, `Billing__RatePerUnit`, `Alerts__HighConsumptionThreshold`, and `FrontendBaseUrl`. SMTP settings are optional and use the `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password`, `Smtp__FromAddress`, and `Smtp__EnableSsl` configuration keys.
+The Compose file supplies container connection strings and RabbitMQ settings. In Development, the API loads the ignored `.env` file automatically and connects to the same Compose PostgreSQL and RabbitMQ services as the Docker Worker. The local API uses `LOCAL_POSTGRES_PORT`, `RABBITMQ_HOST`, and `RABBITMQ_PORT` from `.env`; Compose overrides these with container hostnames and internal port `5672`. The API also reads `Jwt__Key`, `Jwt__Issuer`, `Jwt__Audience`, `Billing__RatePerUnit`, `Alerts__HighConsumptionThreshold`, and `FrontendBaseUrl`. SMTP settings are optional and use the `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password`, `Smtp__FromAddress`, and `Smtp__EnableSsl` configuration keys.
 
 Start, inspect, and stop the stack from the repository root:
 

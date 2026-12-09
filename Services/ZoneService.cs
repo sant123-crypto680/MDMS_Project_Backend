@@ -167,6 +167,12 @@ public class ZoneService : IZoneService
     {
         if (string.IsNullOrWhiteSpace(request.Name))
             throw new BusinessRuleException("Zone Name is required.");
+        if (!request.Latitude.HasValue || !request.Longitude.HasValue)
+            throw new BusinessRuleException("Latitude and longitude are required so the zone appears on the map.");
+        if (request.Latitude is < -90 or > 90)
+            throw new BusinessRuleException("Latitude must be between -90 and 90.");
+        if (request.Longitude is < -180 or > 180)
+            throw new BusinessRuleException("Longitude must be between -180 and 180.");
 
         var zoneId = string.IsNullOrWhiteSpace(request.Id)
             ? $"ZN-{Guid.NewGuid().ToString("N")[..4].ToUpper()}"
@@ -264,6 +270,12 @@ public class ZoneService : IZoneService
     {
         if (!string.IsNullOrEmpty(request.Id) && id != request.Id)
             throw new BusinessRuleException("ID mismatch.");
+        if (!request.Latitude.HasValue || !request.Longitude.HasValue)
+            throw new BusinessRuleException("Latitude and longitude are required so the zone appears on the map.");
+        if (request.Latitude is < -90 or > 90)
+            throw new BusinessRuleException("Latitude must be between -90 and 90.");
+        if (request.Longitude is < -180 or > 180)
+            throw new BusinessRuleException("Longitude must be between -180 and 180.");
 
         var zone = await _context.Zones.FindAsync(id)
             ?? throw new NotFoundException($"Zone '{id}' not found.");

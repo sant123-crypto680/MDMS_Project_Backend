@@ -149,6 +149,28 @@ public sealed class BillingGenerationService : IBillingGenerationService
         try
         {
             await _context.SaveChangesAsync(cancellationToken);
+
+            var zoneAdmins = await _context.Users
+                .AsNoTracking()
+                .Where(u => u.Role == "zone_admin" && u.ZoneId == meter.ZoneId)
+                .Select(u => u.Id)
+                .ToListAsync(cancellationToken);
+
+            foreach (var zoneAdminId in zoneAdmins)
+            {
+                _context.Notifications.Add(new Notification
+                {
+                    Id = $"NOTIF-{Guid.NewGuid():N}"[..22],
+                    UserId = zoneAdminId,
+                    Type = "bill_generated",
+                    Title = "Monthly bill generated",
+                    Message = $"A bill for meter {meter.Id} was generated for {request.BillingMonth}.",
+                    IsRead = false,
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
+
+            await _context.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateException exception) when (
             exception.InnerException is PostgresException

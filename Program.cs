@@ -14,6 +14,46 @@ using MDMS_PRoject_Backend.Services;
 using QuestPDF.Infrastructure;
 using Scalar.AspNetCore;
 
+// Load ignored local development settings for `dotnet run`; container environment variables take precedence.
+if (string.Equals(Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT"), "Development", StringComparison.OrdinalIgnoreCase))
+{
+    var localEnvPath = Path.Combine(Directory.GetCurrentDirectory(), ".env");
+    if (File.Exists(localEnvPath))
+    {
+        foreach (var line in File.ReadLines(localEnvPath))
+        {
+            var entry = line.Trim();
+            if (entry.Length == 0 || entry.StartsWith('#'))
+                continue;
+
+            var separator = entry.IndexOf('=');
+            if (separator <= 0)
+                continue;
+
+            var key = entry[..separator].Trim();
+            var value = entry[(separator + 1)..].Trim().Trim('"');
+            if (Environment.GetEnvironmentVariable(key) is null)
+                Environment.SetEnvironmentVariable(key, value);
+        }
+    }
+
+    if (Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection") is null &&
+        int.TryParse(Environment.GetEnvironmentVariable("LOCAL_POSTGRES_PORT"), out var localPostgresPort) &&
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("POSTGRES_DB")) &&
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("POSTGRES_USER")) &&
+        Environment.GetEnvironmentVariable("POSTGRES_PASSWORD") is { } localPostgresPassword)
+    {
+        var localConnection = new Npgsql.NpgsqlConnectionStringBuilder
+        {
+            Host = "127.0.0.1",
+            Port = localPostgresPort,
+            Database = Environment.GetEnvironmentVariable("POSTGRES_DB"),
+            Username = Environment.GetEnvironmentVariable("POSTGRES_USER"),
+            Password = localPostgresPassword
+        };
+        Environment.SetEnvironmentVariable("ConnectionStrings__DefaultConnection", localConnection.ConnectionString);
+    }
+}
 // PHASE 2: Set QuestPDF Community License so we can generate PDF bills and reports
 QuestPDF.Settings.License = LicenseType.Community;
 
@@ -35,7 +75,11 @@ if (string.IsNullOrWhiteSpace(connectionString) || connectionString.Contains("YO
     throw new InvalidOperationException("Database ConnectionStrings:DefaultConnection must be configured via appsettings, environment variables, or user-secrets.");
 }
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
-    options.UseNpgsql(connectionString));
+    options.UseNpgsql(connectionString, postgres =>
+        postgres.EnableRetryOnFailure(
+            maxRetryCount: 8,
+            maxRetryDelay: TimeSpan.FromSeconds(10),
+            errorCodesToAdd: null)));
 
 // Configure CORS (restrict to configured FrontendBaseUrl in production, allow local dev)
 var configuredFrontendOrigin = builder.Configuration["FrontendBaseUrl"];
@@ -228,17 +272,7 @@ using (var scope = app.Services.CreateScope())
     {
         var context = services.GetRequiredService<ApplicationDbContext>();
         context.Database.Migrate();
-        
-        // If database currently has the old small starter seed (< 40 users), upgrade to the full Phase 1 dataset
-        if (context.Users.Count() < 40)
-        {
-            Console.WriteLine("Populating database with full Phase 1 dataset (48 customers, 576+ bills)...");
-            DbInitializer.ResetAndSeed(context);
-        }
-        else
-        {
-            DbInitializer.Initialize(context);
-        }
+        DbInitializer.Initialize(context);
         Console.WriteLine("Database initialization and seed check completed successfully.");
     }
     catch (Exception ex)

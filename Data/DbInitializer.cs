@@ -8,11 +8,8 @@ public static class DbInitializer
 {
     public static void Initialize(ApplicationDbContext context)
     {
-        // Apply pending EF Core migrations automatically
-        context.Database.Migrate();
-
         // Check if data already exists
-        if (context.Zones.Any())
+        if (context.Zones.Any() || context.Users.Any())
         {
             // Backfill default password ("12345") for any existing users that don't have a PasswordHash yet
             var usersWithoutPassword = context.Users.Where(u => string.IsNullOrEmpty(u.PasswordHash)).ToList();
@@ -46,19 +43,6 @@ public static class DbInitializer
                     }
                 }
                 context.SaveChanges();
-            }
-
-            // PHASE 2: Non-destructive upgrade if MeterReadings still has only the small starter (< 100 rows)
-            if (context.MeterReadings.Count() < 100)
-            {
-                var meters = context.Meters.AsNoTracking().ToList();
-                if (meters.Count > 0)
-                {
-                    context.MeterReadings.ExecuteDelete();
-                    var expandedReadings = DataGenerator.GenerateMultiMonthMeterReadings(meters);
-                    context.MeterReadings.AddRange(expandedReadings);
-                    context.SaveChanges();
-                }
             }
 
             return; // Already seeded
