@@ -18,6 +18,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<Bill> Bills => Set<Bill>();
     public DbSet<BillDay> BillDays => Set<BillDay>();
     public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
     public DbSet<MeterReading> MeterReadings => Set<MeterReading>();
     public DbSet<ConsumptionSeries> ConsumptionSeries => Set<ConsumptionSeries>();
     public DbSet<Alert> Alerts => Set<Alert>();
@@ -32,6 +33,8 @@ public class ApplicationDbContext : DbContext
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
     // Stores local email previews when SMTP is unconfigured in Development
     public DbSet<DevMailMessage> DevMailMessages => Set<DevMailMessage>();
+    public DbSet<BulkCommandRequest> BulkCommandRequests => Set<BulkCommandRequest>();
+    public DbSet<MeterCommand> MeterCommands => Set<MeterCommand>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -100,6 +103,7 @@ public class ApplicationDbContext : DbContext
         modelBuilder.Entity<Bill>(entity =>
         {
             entity.HasKey(b => b.Id);
+            entity.HasIndex(b => new { b.MeterId, b.PeriodStart, b.PeriodEnd }).IsUnique();
 
             // User
             entity.HasOne(b => b.User)
@@ -148,6 +152,20 @@ public class ApplicationDbContext : DbContext
                   .OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<PaymentTransaction>(entity =>
+        {
+            entity.HasKey(payment => payment.Id);
+            entity.Property(payment => payment.Amount).HasPrecision(18, 2);
+            entity.HasIndex(payment => payment.BillId)
+                .IsUnique()
+                .HasDatabaseName("UX_PaymentTransactions_BillId_Succeeded")
+                .HasFilter("\"Status\" = 'Succeeded'");
+            entity.HasOne(payment => payment.Bill)
+                .WithMany(bill => bill.PaymentTransactions)
+                .HasForeignKey(payment => payment.BillId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         // 8. MeterReading relationships
         modelBuilder.Entity<MeterReading>(entity =>
         {
@@ -162,6 +180,10 @@ public class ApplicationDbContext : DbContext
         modelBuilder.Entity<Alert>(entity =>
         {
             entity.HasKey(a => a.Id);
+            entity.HasIndex(a => new { a.MeterId, a.PeriodStart, a.PeriodEnd })
+                .IsUnique()
+                .HasDatabaseName("UX_Alerts_MeterId_PeriodStart_PeriodEnd")
+                .HasFilter("\"MeterId\" IS NOT NULL AND \"PeriodStart\" IS NOT NULL AND \"PeriodEnd\" IS NOT NULL");
 
             // Zone
             entity.HasOne(a => a.Zone)
@@ -173,6 +195,11 @@ public class ApplicationDbContext : DbContext
             entity.HasOne(a => a.Meter)
                   .WithMany(m => m.Alerts)
                   .HasForeignKey(a => a.MeterId)
+                  .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(a => a.Customer)
+                  .WithMany(u => u.Alerts)
+                  .HasForeignKey(a => a.CustomerId)
                   .OnDelete(DeleteBehavior.SetNull);
         });
 
@@ -235,5 +262,22 @@ public class ApplicationDbContext : DbContext
 
         // 15. DevMailMessage table
         modelBuilder.Entity<DevMailMessage>().HasKey(m => m.Id);
+
+        modelBuilder.Entity<BulkCommandRequest>(entity =>
+        {
+            entity.HasKey(r => r.Id);
+            entity.HasIndex(r => r.ZoneId);
+            entity.HasMany(r => r.Commands)
+                  .WithOne(c => c.Request)
+                  .HasForeignKey(c => c.RequestId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<MeterCommand>(entity =>
+        {
+            entity.HasKey(c => c.Id);
+            entity.HasIndex(c => new { c.RequestId, c.Status });
+            entity.HasIndex(c => c.MeterId);
+        });
     }
 }

@@ -18,7 +18,7 @@ namespace MDMS_PRoject_Backend.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.3")
+                .HasAnnotation("ProductVersion", "10.0.4")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -28,8 +28,14 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Property<string>("Id")
                         .HasColumnType("text");
 
+                    b.Property<double?>("Consumption")
+                        .HasColumnType("double precision");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CustomerId")
+                        .HasColumnType("text");
 
                     b.Property<string>("Message")
                         .IsRequired()
@@ -38,6 +44,12 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Property<string>("MeterId")
                         .HasColumnType("text");
 
+                    b.Property<DateOnly?>("PeriodEnd")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("PeriodStart")
+                        .HasColumnType("date");
+
                     b.Property<string>("Severity")
                         .IsRequired()
                         .HasColumnType("text");
@@ -45,6 +57,9 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<double?>("Threshold")
+                        .HasColumnType("double precision");
 
                     b.Property<string>("Type")
                         .IsRequired()
@@ -59,9 +74,14 @@ namespace MDMS_PRoject_Backend.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("MeterId");
+                    b.HasIndex("CustomerId");
 
                     b.HasIndex("ZoneId");
+
+                    b.HasIndex("MeterId", "PeriodStart", "PeriodEnd")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Alerts_MeterId_PeriodStart_PeriodEnd")
+                        .HasFilter("\"MeterId\" IS NOT NULL AND \"PeriodStart\" IS NOT NULL AND \"PeriodEnd\" IS NOT NULL");
 
                     b.ToTable("Alerts");
                 });
@@ -133,12 +153,21 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Property<DateTime?>("PaidOn")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateOnly>("PeriodEnd")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly>("PeriodStart")
+                        .HasColumnType("date");
+
                     b.Property<double>("PreviousReading")
                         .HasColumnType("double precision");
 
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<decimal>("TariffRate")
+                        .HasColumnType("numeric");
 
                     b.Property<decimal>("TaxAmount")
                         .HasColumnType("numeric");
@@ -156,11 +185,12 @@ namespace MDMS_PRoject_Backend.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("MeterId");
-
                     b.HasIndex("UserId");
 
                     b.HasIndex("ZoneId");
+
+                    b.HasIndex("MeterId", "PeriodStart", "PeriodEnd")
+                        .IsUnique();
 
                     b.ToTable("Bills");
                 });
@@ -191,6 +221,32 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.HasIndex("BillId");
 
                     b.ToTable("BillDays");
+                });
+
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.BulkCommandRequest", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RequestedByUserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ZoneId")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ZoneId");
+
+                    b.ToTable("BulkCommandRequests");
                 });
 
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.ConsumptionSeries", b =>
@@ -364,6 +420,60 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.ToTable("Meters");
                 });
 
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.MeterCommand", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text");
+
+                    b.Property<string>("MeterId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ProcessingAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("QueuedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Result")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MeterId");
+
+                    b.HasIndex("RequestId", "Status");
+
+                    b.ToTable("MeterCommands");
+                });
+
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.MeterReading", b =>
                 {
                     b.Property<string>("Id")
@@ -503,6 +613,44 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("Payments");
+                });
+
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.PaymentTransaction", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("BillId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("Timestamp")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BillId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PaymentTransactions_BillId_Succeeded")
+                        .HasFilter("\"Status\" = 'Succeeded'");
+
+                    b.ToTable("PaymentTransactions");
                 });
 
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.RefreshToken", b =>
@@ -763,6 +911,11 @@ namespace MDMS_PRoject_Backend.Migrations
 
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.Alert", b =>
                 {
+                    b.HasOne("MDMS_PRoject_Backend.Models.User", "Customer")
+                        .WithMany("Alerts")
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("MDMS_PRoject_Backend.Models.Meter", "Meter")
                         .WithMany("Alerts")
                         .HasForeignKey("MeterId")
@@ -773,6 +926,8 @@ namespace MDMS_PRoject_Backend.Migrations
                         .HasForeignKey("ZoneId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("Customer");
 
                     b.Navigation("Meter");
 
@@ -854,6 +1009,17 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Navigation("Zone");
                 });
 
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.MeterCommand", b =>
+                {
+                    b.HasOne("MDMS_PRoject_Backend.Models.BulkCommandRequest", "Request")
+                        .WithMany("Commands")
+                        .HasForeignKey("RequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Request");
+                });
+
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.MeterReading", b =>
                 {
                     b.HasOne("MDMS_PRoject_Backend.Models.Meter", "Meter")
@@ -904,6 +1070,17 @@ namespace MDMS_PRoject_Backend.Migrations
                     b.Navigation("Bill");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.PaymentTransaction", b =>
+                {
+                    b.HasOne("MDMS_PRoject_Backend.Models.Bill", "Bill")
+                        .WithMany("PaymentTransactions")
+                        .HasForeignKey("BillId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Bill");
                 });
 
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.RefreshToken", b =>
@@ -963,7 +1140,14 @@ namespace MDMS_PRoject_Backend.Migrations
                 {
                     b.Navigation("BillDays");
 
+                    b.Navigation("PaymentTransactions");
+
                     b.Navigation("Payments");
+                });
+
+            modelBuilder.Entity("MDMS_PRoject_Backend.Models.BulkCommandRequest", b =>
+                {
+                    b.Navigation("Commands");
                 });
 
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.Meter", b =>
@@ -985,6 +1169,8 @@ namespace MDMS_PRoject_Backend.Migrations
             modelBuilder.Entity("MDMS_PRoject_Backend.Models.User", b =>
                 {
                     b.Navigation("AdministeredZone");
+
+                    b.Navigation("Alerts");
 
                     b.Navigation("AuditLogs");
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using MDMS_PRoject_Backend.Authorization;
@@ -108,8 +109,14 @@ public class BillingQueryService : IBillingQueryService
             ZoneId = b.ZoneId,
             ZoneName = b.Zone != null ? b.Zone.Name : null,
             BillingMonth = b.BillingMonth,
+            PeriodStart = b.PeriodStart,
+            PeriodEnd = b.PeriodEnd,
             GeneratedOn = b.GeneratedOn,
             DueDate = b.DueDate,
+            OpeningReading = b.PreviousReading,
+            ClosingReading = b.CurrentReading,
+            Consumption = b.TotalUnits,
+            TariffRate = b.TariffRate,
             PreviousReading = b.PreviousReading,
             CurrentReading = b.CurrentReading,
             TotalUnits = b.TotalUnits,
@@ -197,6 +204,12 @@ public class BillingQueryService : IBillingQueryService
         var id = string.IsNullOrWhiteSpace(request.Id) ? $"BILL-{Guid.NewGuid().ToString("N")[..8].ToUpper()}" : request.Id.Trim();
         if (await _context.Bills.AnyAsync(b => b.Id == id))
             throw new ConflictException($"Bill '{id}' already exists.");
+        var (periodStart, periodEnd) = ParseBillingPeriod(request.BillingMonth);
+        if (await _context.Bills.AnyAsync(b =>
+                b.MeterId == request.MeterId &&
+                b.PeriodStart == periodStart &&
+                b.PeriodEnd == periodEnd))
+            throw new ConflictException($"A bill already exists for meter '{request.MeterId}' for {request.BillingMonth}.");
 
         var bill = new Bill
         {
@@ -205,8 +218,11 @@ public class BillingQueryService : IBillingQueryService
             MeterId = request.MeterId,
             ZoneId = request.ZoneId,
             BillingMonth = request.BillingMonth,
+            PeriodStart = periodStart,
+            PeriodEnd = periodEnd,
             GeneratedOn = DateTime.UtcNow,
             DueDate = request.DueDate,
+            TariffRate = request.TotalUnits > 0 ? request.EnergyCharge / (decimal)request.TotalUnits : 0,
             PreviousReading = request.PreviousReading,
             CurrentReading = request.CurrentReading,
             TotalUnits = request.TotalUnits,
@@ -237,7 +253,17 @@ public class BillingQueryService : IBillingQueryService
         bill.MeterId = request.MeterId;
         bill.ZoneId = request.ZoneId;
         bill.BillingMonth = request.BillingMonth;
+        var (periodStart, periodEnd) = ParseBillingPeriod(request.BillingMonth);
+        if (await _context.Bills.AnyAsync(b =>
+                b.Id != bill.Id &&
+                b.MeterId == request.MeterId &&
+                b.PeriodStart == periodStart &&
+                b.PeriodEnd == periodEnd))
+            throw new ConflictException($"A bill already exists for meter '{request.MeterId}' for {request.BillingMonth}.");
+        bill.PeriodStart = periodStart;
+        bill.PeriodEnd = periodEnd;
         bill.DueDate = request.DueDate;
+        bill.TariffRate = request.TotalUnits > 0 ? request.EnergyCharge / (decimal)request.TotalUnits : 0;
         bill.PreviousReading = request.PreviousReading;
         bill.CurrentReading = request.CurrentReading;
         bill.TotalUnits = request.TotalUnits;
@@ -266,6 +292,26 @@ public class BillingQueryService : IBillingQueryService
     /// <summary>Lists daily usage breakdowns filtered by caller ownership/zone scope.</summary>
     public async Task<List<BillDayDto>> GetBillDaysAsync(ClaimsPrincipal caller, string? billId)
     {
+        if (!string.IsNullOrEmpty(billId))
+        {
+            var bill = await _context.Bills.AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Id == billId);
+            if (bill is null)
+                throw new NotFoundException($"Bill '{billId}' not found.");
+            if (!caller.CanAccessUser(bill.UserId, bill.ZoneId))
+                throw new ForbiddenException("You do not have permission to view this bill.");
+
+            var storedDays = await _context.BillDays.AsNoTracking()
+                .Where(day => day.BillId == billId)
+                .OrderBy(day => day.Date)
+                .ToListAsync();
+            if (storedDays.Count > 0)
+                return storedDays.Select(day => day.ToDto()).ToList();
+
+            var rebuiltDays = await BillDayBuilder.BuildAsync(_context, bill);
+            return rebuiltDays.Select(day => day.ToDto()).ToList();
+        }
+
         var query = _context.BillDays.AsNoTracking().Include(d => d.Bill).AsQueryable();
 
         if (caller.IsEndUser())
@@ -434,5 +480,18 @@ public class BillingQueryService : IBillingQueryService
         _context.Payments.Remove(payment);
         await _context.SaveChangesAsync();
         await _audit.LogAsync(caller, "Deleted payment", $"Payment {payment.Id}");
+    }
+
+    private static (DateOnly PeriodStart, DateOnly PeriodEnd) ParseBillingPeriod(string billingMonth)
+    {
+        if (!DateOnly.TryParseExact(
+                billingMonth,
+                "yyyy-MM",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out var periodStart))
+            throw new BusinessRuleException("BillingMonth must use YYYY-MM format.");
+
+        return (periodStart, periodStart.AddMonths(1).AddDays(-1));
     }
 }

@@ -38,6 +38,9 @@ public class User
     public ICollection<Bill> Bills { get; set; } = new List<Bill>();
 
     [JsonIgnore]
+    public ICollection<Alert> Alerts { get; set; } = new List<Alert>();
+
+    [JsonIgnore]
     public ICollection<Payment> Payments { get; set; } = new List<Payment>();
 
     [JsonIgnore]

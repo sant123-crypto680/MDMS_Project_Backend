@@ -49,16 +49,133 @@ dotnet user-secrets set "Smtp:EnableSsl" "true"
 
 ## Database Migrations & Running Locally
 
-```bash
-# Restore and apply all EF Core migrations to PostgreSQL
+```powershell
 dotnet restore
-dotnet ef database update
-
-# Run the Web API (also auto-migrates and seeds Phase 1/2 sample data on startup)
-dotnet run
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+docker compose up -d postgres rabbitmq api worker
+dotnet run --launch-profile http
 ```
 
+### Bulk meter commands
+
+The bulk command API publishes persistent messages to RabbitMQ. Configure the broker with environment variables:
+
+- `RABBITMQ_HOST`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD` (required)
+- `RABBITMQ_PORT` (default `5672`)
+- `RABBITMQ_VIRTUAL_HOST` (default `/`)
+- `RABBITMQ_EXCHANGE` (default `mdms.meter-commands`)
+- `RABBITMQ_QUEUE` (default `mdms.meter-commands`)
+- `RABBITMQ_ROUTING_KEY` (default `meter.command`)
+
+The API declares a durable direct exchange and queue, binds the configured routing key, and waits for publisher confirmation for each command.
+
+For local API runs, use the Docker Compose Worker (`docker compose up -d postgres rabbitmq api worker`) so it shares the same PostgreSQL database and RabbitMQ queue as the terminal API. The Development API loads local settings from `.env`; container environment values override them. Set `MDMS_WORKER_PING_ALWAYS_FAIL=true` to simulate failed pings for every meter, or set `MDMS_WORKER_PING_FAIL_METER_IDS` to a comma-separated list of meter IDs to fail selectively. Transient command failures are retried up to three attempts.
+
+### Fixed-tariff billing
+
+Set `Billing:RatePerUnit` (or the `Billing__RatePerUnit` environment variable) to a positive decimal amount per kWh. The Docker Compose example reads this from `BILLING_RATE_PER_UNIT` and defaults to `5.00`. Generate one bill for a meter and calendar month with `POST /api/billing/generate`, passing `meterId` and `billingMonth` in `YYYY-MM` format. Only Enterprise and Zone Admin roles can generate bills; Zone Admin access is limited to the zone in the caller's token. Existing role-scoped `GET /api/bills` and `GET /api/bills/{id}` endpoints provide bill listing and details.
+
+Set `Alerts:HighConsumptionThreshold` (or the `Alerts__HighConsumptionThreshold` environment variable) to a positive kWh value. Bill generation creates one pending high-consumption alert when the monthly consumption is strictly greater than this threshold. `GET /api/alerts` returns alerts scoped to the caller: end users see their own meters' alerts, Zone Admins see their assigned zone, and Enterprise users see all zones.
+
+## Docker Compose
+
+The Compose stack builds the Razor Pages web app from the sibling `MDMS_Project_RazorPages` folder, plus the API and Worker from this repository. Copy `.env.example` to `.env`, update the development-only values as needed, then run:
+
+```bash
+docker compose up --build -d
+```
+
+The Razor Pages repository also includes a Compose entry point that includes this stack, so the same command works from either repository directory:
+
+```powershell
+Set-Location ..\MDMS_Project_RazorPages
+docker compose up --build -d
+```
+
+The Docker web app is available at `http://localhost:5136` and the Docker API at `http://localhost:5178`. The terminal API uses `http://localhost:5181`; the terminal Razor Pages app uses `http://localhost:5137`. Both terminal apps connect to the same Compose PostgreSQL and RabbitMQ services through host ports `5433` and `5673`. PostgreSQL and RabbitMQ are reachable between containers by the `postgres` and `rabbitmq` hostnames.
+
 Swagger UI is served at `/swagger` and Scalar UI at `/scalar/v1`.
+
+### Compose environment variables
+
+Compose reads `.env` from the repository root. Start from the example file and keep real or personal values in the ignored `.env` file:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+The `.env.example` values are for a local demo only. Set or review these variables in `.env`:
+
+- `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`: PostgreSQL database and login.
+- `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS`: RabbitMQ login used by the API and Worker.
+- `JWT_KEY`: signing key for local JWTs; replace it with a strong secret outside a local demo.
+- `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_ACCESS_TOKEN_EXPIRATION_MINUTES`, `JWT_REFRESH_TOKEN_EXPIRATION_DAYS`: JWT validation and token lifetime settings.
+- `BILLING_RATE_PER_UNIT`, `ALERT_HIGH_CONSUMPTION_THRESHOLD`: fixed billing rate and high-consumption alert threshold.
+- `WEB_PORT`, `API_PORT`: host ports for the web app and API.
+- `MDMS_WORKER_PING_ALWAYS_FAIL`, `MDMS_WORKER_PING_FAIL_METER_IDS`: optional Worker demo switches for simulating ping failures; unset/false and empty by default.
+
+The Compose file supplies container connection strings and RabbitMQ settings. In Development, the API loads the ignored `.env` file automatically and connects to the same Compose PostgreSQL and RabbitMQ services as the Docker Worker. The local API uses `LOCAL_POSTGRES_PORT`, `RABBITMQ_HOST`, and `RABBITMQ_PORT` from `.env`; Compose overrides these with container hostnames and internal port `5672`. The API also reads `Jwt__Key`, `Jwt__Issuer`, `Jwt__Audience`, `Billing__RatePerUnit`, `Alerts__HighConsumptionThreshold`, and `FrontendBaseUrl`. SMTP settings are optional and use the `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password`, `Smtp__FromAddress`, and `Smtp__EnableSsl` configuration keys.
+
+Start, inspect, and stop the stack from the repository root:
+
+```powershell
+docker compose up --build -d
+docker compose ps
+docker compose logs -f api worker
+docker compose down
+```
+
+`docker compose down` stops and removes the containers but preserves the named PostgreSQL volume. Do not add `-v` unless you intend to delete the local database. To use the example file without creating `.env`, pass `--env-file .env.example` to each `docker compose` command.
+
+### Tests
+
+Run the backend tests from the repository root:
+
+```powershell
+dotnet test Tests\MDMS.Tests\MDMS.Tests.csproj
+```
+
+The tests use an in-memory SQLite database and cover fixed-tariff calculation, duplicate billing periods, alert-threshold boundaries, mock payment success/failure and duplicate-payment prevention, bulk command validation/creation, and Worker handling of duplicate completed messages.
+
+### Bulk command demo
+
+With the stack healthy and the Worker ping-failure switches left off, this PowerShell demo logs in as the Enterprise user, submits one `Ping`, polls its summary until processing ends, then prints the per-meter result:
+
+```powershell
+$baseUrl = 'http://localhost:5178'
+$login = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/Auth/login" `
+    -ContentType 'application/json' `
+    -Body (@{ email = 'rajesh.enterprise@mdms.com'; password = '12345' } | ConvertTo-Json)
+$headers = @{ Authorization = "Bearer $($login.accessToken)" }
+
+$request = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/meter-commands/bulk" `
+    -Headers $headers -ContentType 'application/json' `
+    -Body (@{ type = 'Ping'; meterIds = @('MTR-1001') } | ConvertTo-Json)
+$requestId = $request.requestId
+$deadline = (Get-Date).AddSeconds(30)
+
+do {
+    $summary = Invoke-RestMethod -Method Get -Uri "$baseUrl/api/meter-commands/$requestId" -Headers $headers
+    $activeCount = 0
+    foreach ($status in @('Pending', 'Queued', 'Processing')) {
+        $count = $summary.statusCounts.$status
+        if ($null -ne $count) { $activeCount += $count }
+    }
+    if ($activeCount -eq 0) { break }
+    if ((Get-Date) -ge $deadline) { throw "Timed out waiting for command request $requestId" }
+    Start-Sleep -Seconds 1
+} while ($true)
+
+$commands = Invoke-RestMethod -Method Get -Uri "$baseUrl/api/meter-commands/$requestId/commands" -Headers $headers
+$commands | ConvertTo-Json -Depth 6
+if (@($commands | Where-Object { $_.status -ne 'Succeeded' }).Count -gt 0) {
+    throw "The demo command did not succeed; inspect its error and the Worker logs."
+}
+```
+
+The returned `requestId` can also be used with `GET /api/meter-commands/{requestId}` for status counts or `GET /api/meter-commands/{requestId}/commands` for individual command results. For a `LatestReading` demo, use `type = 'LatestReading'`. Bulk requests are available to Enterprise and Zone Admin users; Zone Admins are restricted to meters in their token's zone.
+
+For billing, an Enterprise or Zone Admin can generate a bill with `POST /api/billing/generate` and a JSON body such as `{"meterId":"MTR-1001","billingMonth":"YYYY-MM"}` (replace `YYYY-MM` with the target calendar month). Choose a month with stored readings and no existing bill for that meter; duplicate meter-period bills return `409 Conflict`. Bill owners can list their bills at `GET /api/bills`, view payment history at `GET /api/bills/{billId}/payments`, and submit a mock payment to `POST /api/bills/{billId}/payments/mock` with a body such as `{"method":"UPI","simulateSuccess":true}`. Available method labels are `UPI`, `Card`, and `NetBanking`; no card or account data is accepted. `GET /api/alerts` returns alerts within the caller's user/zone scope.
 
 ---
 

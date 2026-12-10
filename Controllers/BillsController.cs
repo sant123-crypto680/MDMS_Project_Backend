@@ -6,8 +6,7 @@ using MDMS_PRoject_Backend.Services;
 namespace MDMS_PRoject_Backend.Controllers;
 
 /// <summary>
-/// Read-only Phase 2 bill lookup and PDF invoice download endpoints, plus Enterprise maintenance routes.
-/// Automatic tariff calculation belongs to Phase 3.
+/// Role-scoped bill lookup and PDF invoice download endpoints, plus Enterprise maintenance routes.
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]

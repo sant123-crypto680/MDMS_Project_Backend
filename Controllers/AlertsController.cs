@@ -23,7 +23,7 @@ public class AlertsController : ControllerBase
 
     /// <summary>
     /// Searches, filters, sorts, and paginates alerts on the server within the caller's permitted scope
-    /// (End-user: own meters/zone; Zone Admin: assigned zone; Enterprise: all zones).
+    /// (End-user: own meters; Zone Admin: assigned zone; Enterprise: all zones).
     /// </summary>
     [HttpGet]
     public async Task<IActionResult> GetAlerts(

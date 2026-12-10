@@ -15,6 +15,9 @@ appsettings.json
 appsettings.Development.json
 appsettings.Production.json
 appsettings.*.local.json
+.env
+.env.*
+!.env.example
 
 ## Whitelist example configuration files
 !appsettings.example.json

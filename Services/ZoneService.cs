@@ -167,6 +167,12 @@ public class ZoneService : IZoneService
     {
         if (string.IsNullOrWhiteSpace(request.Name))
             throw new BusinessRuleException("Zone Name is required.");
+        if (!request.Latitude.HasValue || !request.Longitude.HasValue)
+            throw new BusinessRuleException("Latitude and longitude are required so the zone appears on the map.");
+        if (request.Latitude is < -90 or > 90)
+            throw new BusinessRuleException("Latitude must be between -90 and 90.");
+        if (request.Longitude is < -180 or > 180)
+            throw new BusinessRuleException("Longitude must be between -180 and 180.");
 
         var zoneId = string.IsNullOrWhiteSpace(request.Id)
             ? $"ZN-{Guid.NewGuid().ToString("N")[..4].ToUpper()}"
@@ -174,8 +180,6 @@ public class ZoneService : IZoneService
 
         if (await _context.Zones.AnyAsync(z => z.Id == zoneId || z.Name.ToLower() == request.Name.Trim().ToLower()))
             throw new ConflictException($"Zone ID '{zoneId}' or Name '{request.Name}' already exists.");
-
-        await using var tx = await _context.Database.BeginTransactionAsync();
 
         var zone = new Zone
         {
@@ -191,41 +195,8 @@ public class ZoneService : IZoneService
         };
 
         User? adminToEmail = null;
-
-        if (!string.IsNullOrWhiteSpace(request.AdminId))
-        {
-            adminToEmail = await ValidateAssignableZoneAdminAsync(request.AdminId, excludeZoneId: null);
-            zone.AdminId = adminToEmail.Id;
-            zone.AdminName = adminToEmail.Name;
-            adminToEmail.ZoneId = zone.Id;
-            adminToEmail.ZoneName = zone.Name;
-        }
-        else if (!string.IsNullOrWhiteSpace(request.AdminEmail) && !string.IsNullOrWhiteSpace(request.AdminName))
-        {
-            var normalizedEmail = request.AdminEmail.Trim().ToLower();
-            if (await _context.Users.AnyAsync(u => u.Email.ToLower() == normalizedEmail))
-                throw new ConflictException($"Admin email '{request.AdminEmail}' is already registered.");
-
-            adminToEmail = new User
-            {
-                Id = $"USR-{Guid.NewGuid().ToString("N")[..6].ToUpper()}",
-                Role = "zone_admin",
-                ZoneId = zone.Id,
-                ZoneName = zone.Name,
-                Name = request.AdminName.Trim(),
-                Email = request.AdminEmail.Trim(),
-                Phone = request.AdminPhone,
-                Status = "Active",
-                NotificationPrefs = "{\"email\":true,\"sms\":true,\"inApp\":true}",
-                JoinedOn = DateTime.UtcNow
-            };
-            adminToEmail.PasswordHash = new PasswordHasher<User>().HashPassword(adminToEmail, Guid.NewGuid().ToString("N"));
-            _context.Users.Add(adminToEmail);
-            zone.AdminName = adminToEmail.Name;
-        }
-
-        _context.Zones.Add(zone);
-        _context.ZoneSettings.Add(new ZoneSettings
+        var setupLink = (string?)null;
+        var zoneSettings = new ZoneSettings
         {
             Id = $"ZST-{Guid.NewGuid().ToString("N")[..6].ToUpper()}",
             ZoneId = zone.Id,
@@ -236,25 +207,63 @@ public class ZoneService : IZoneService
             NotifyEmail = true,
             NotifySms = false,
             NotifyInApp = true
+        };
+        await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            await using var tx = await _context.Database.BeginTransactionAsync();
+
+            if (!string.IsNullOrWhiteSpace(request.AdminId))
+            {
+                adminToEmail = await ValidateAssignableZoneAdminAsync(request.AdminId, excludeZoneId: null);
+                zone.AdminId = adminToEmail.Id;
+                zone.AdminName = adminToEmail.Name;
+                adminToEmail.ZoneId = zone.Id;
+                adminToEmail.ZoneName = zone.Name;
+            }
+            else if (!string.IsNullOrWhiteSpace(request.AdminEmail) && !string.IsNullOrWhiteSpace(request.AdminName))
+            {
+                var normalizedEmail = request.AdminEmail.Trim().ToLower();
+                if (await _context.Users.AnyAsync(u => u.Email.ToLower() == normalizedEmail))
+                    throw new ConflictException($"Admin email '{request.AdminEmail}' is already registered.");
+
+                adminToEmail ??= new User
+                {
+                    Id = $"USR-{Guid.NewGuid().ToString("N")[..6].ToUpper()}",
+                    Role = "zone_admin",
+                    ZoneId = zone.Id,
+                    ZoneName = zone.Name,
+                    Name = request.AdminName.Trim(),
+                    Email = request.AdminEmail.Trim(),
+                    Phone = request.AdminPhone,
+                    Status = "Active",
+                    NotificationPrefs = "{\"email\":true,\"sms\":true,\"inApp\":true}",
+                    JoinedOn = DateTime.UtcNow
+                };
+                adminToEmail.PasswordHash ??= new PasswordHasher<User>().HashPassword(adminToEmail, Guid.NewGuid().ToString("N"));
+                if (_context.Entry(adminToEmail).State == EntityState.Detached)
+                    _context.Users.Add(adminToEmail);
+                zone.AdminName = adminToEmail.Name;
+            }
+
+            _context.Zones.Add(zone);
+            if (_context.Entry(zoneSettings).State == EntityState.Detached)
+                _context.ZoneSettings.Add(zoneSettings);
+
+            await _context.SaveChangesAsync();
+            if (adminToEmail != null && zone.AdminId != adminToEmail.Id)
+            {
+                zone.AdminId = adminToEmail.Id;
+                await _context.SaveChangesAsync();
+            }
+            if (adminToEmail != null)
+                (_, setupLink) = await _tokenService.CreateActionTokenAsync(_context, adminToEmail.Id, "setup", expiryMinutes: 1440);
+
+            await _audit.LogAsync(caller, "Created zone", $"Zone {zone.Id} ({zone.Name})");
+            await tx.CommitAsync();
         });
 
-        await _context.SaveChangesAsync();
-
-        // Break circular FK (Zone.AdminId <-> User.ZoneId) by linking AdminId after both rows exist
-        if (adminToEmail != null && zone.AdminId != adminToEmail.Id)
-        {
-            zone.AdminId = adminToEmail.Id;
-            await _context.SaveChangesAsync();
-        }
-
-        if (adminToEmail != null)
-        {
-            var (_, setupLink) = await _tokenService.CreateActionTokenAsync(_context, adminToEmail.Id, "setup", expiryMinutes: 1440);
+        if (adminToEmail != null && setupLink != null)
             await _emailService.SendAccountSetupEmailAsync(adminToEmail.Email, adminToEmail.Name, adminToEmail.Role, zone.Name, setupLink);
-        }
-
-        await _audit.LogAsync(caller, "Created zone", $"Zone {zone.Id} ({zone.Name})");
-        await tx.CommitAsync();
 
         return zone.ToDto();
     }
@@ -264,6 +273,12 @@ public class ZoneService : IZoneService
     {
         if (!string.IsNullOrEmpty(request.Id) && id != request.Id)
             throw new BusinessRuleException("ID mismatch.");
+        if (!request.Latitude.HasValue || !request.Longitude.HasValue)
+            throw new BusinessRuleException("Latitude and longitude are required so the zone appears on the map.");
+        if (request.Latitude is < -90 or > 90)
+            throw new BusinessRuleException("Latitude must be between -90 and 90.");
+        if (request.Longitude is < -180 or > 180)
+            throw new BusinessRuleException("Longitude must be between -180 and 180.");
 
         var zone = await _context.Zones.FindAsync(id)
             ?? throw new NotFoundException($"Zone '{id}' not found.");

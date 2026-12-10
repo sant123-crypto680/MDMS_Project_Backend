@@ -85,8 +85,14 @@ public class BillDto
     public string ZoneId { get; set; } = string.Empty;
     public string? ZoneName { get; set; }
     public string BillingMonth { get; set; } = string.Empty;
+    public DateOnly PeriodStart { get; set; }
+    public DateOnly PeriodEnd { get; set; }
     public DateTime GeneratedOn { get; set; }
     public DateTime DueDate { get; set; }
+    public double OpeningReading { get; set; }
+    public double ClosingReading { get; set; }
+    public double Consumption { get; set; }
+    public decimal TariffRate { get; set; }
     public double PreviousReading { get; set; }
     public double CurrentReading { get; set; }
     public double TotalUnits { get; set; }
@@ -106,10 +112,15 @@ public class AlertDto
     public string ZoneId { get; set; } = string.Empty;
     public string? ZoneName { get; set; }
     public string? MeterId { get; set; }
+    public string? CustomerId { get; set; }
     public string Type { get; set; } = string.Empty;
     public string Severity { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
     public string Message { get; set; } = string.Empty;
+    public double? Consumption { get; set; }
+    public double? Threshold { get; set; }
+    public DateOnly? PeriodStart { get; set; }
+    public DateOnly? PeriodEnd { get; set; }
     public DateTime CreatedAt { get; set; }
 }
 
